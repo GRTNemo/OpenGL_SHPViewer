@@ -130,12 +130,11 @@ void VWorldMapManager::BuildVisibleTiles(CameraManager& camera)
         return;
 
     double longitudeMin = std::numeric_limits<double>::max();
-    double latitudeMin = std::numeric_limits<double>::max();
+    double latitudeMin  = std::numeric_limits<double>::max();
     double longitudeMax = std::numeric_limits<double>::lowest();
-    double latitudeMax = std::numeric_limits<double>::lowest();
+    double latitudeMax  = std::numeric_limits<double>::lowest();
 
-    for (int32_t i = 0; i < pointCount; i++)
-    {
+    for (int32_t i = 0; i < pointCount; i++) {
         double longitude;
         double latitude;
 

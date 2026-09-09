@@ -24,6 +24,7 @@ bool MeshManager::InitRenderMesh()
 		OutputDebugStringA("[VWORLD] Tile Download Failed\n");
 
 	BuildMesh();
+	BuildFakeMeshes();
 
 	return true;
 }
@@ -60,7 +61,6 @@ void MeshManager::Shutdown()
 }
 
 
-// 메쉬 빌드
 // 메쉬 빌드 진입점, 파일이 열리면 실행
 void MeshManager::BuildMesh()
 {
@@ -168,6 +168,14 @@ void MeshManager::BuildPolyLineMesh()
 	m_lineDrawInfos.resize(polyLineCount);
 	if (polyLineCount == 0) return;
 
+	// 등고선이면 TIN으로 빌드하고 종료
+	/*
+	if (m_layer.m_isContour) {
+		BuildContourTINMesh();
+		return;
+	}
+	*/
+
 	// 사이즈 할당
 	size_t totalSegmentCount = 0;
 	for (const PolyObject& polyLine : m_layer.polyLineObjects) {
@@ -183,7 +191,6 @@ void MeshManager::BuildPolyLineMesh()
 	m_lineIndices.reserve(totalSegmentCount * 4);
 
 
-	int64_t rdpTotalMicroseconds = 0;
 
 	std::vector<glm::dvec2> subPointsBuffer;
 	subPointsBuffer.reserve(100000);
@@ -209,27 +216,14 @@ void MeshManager::BuildPolyLineMesh()
 			auto rdpStart = std::chrono::steady_clock::now();
 			// 1. 만들어둔 버퍼에 값만 덮어씌움 (메모리 재할당 발생 안 함)
 			subPointsBuffer.assign(polyLine.points.begin() + startPoint, polyLine.points.begin() + endPoint);
+
 			// 2. 버퍼를 RDP에 전달
-			std::vector<glm::dvec2> points = RamerDouglasPeucker(subPointsBuffer);
-
-			rdpTotalMicroseconds += static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - rdpStart).count());
-
-
+			std::vector<glm::dvec2> points;
+			if (m_layer.m_isContour) points = RamerDouglasPeucker(subPointsBuffer);
+			else                     points = subPointsBuffer; // 등고선이 아니면 RDP 생략
 
 			int32_t pointsCount = static_cast<int32_t>(points.size());
 			if (pointsCount < 2) continue; // 간략화 후 점이 2개 미만이면 스킵
-
-
-			/*
-			// 등고선 지형
-			if (m_layer.m_isContour) {
-				for (int32_t i = 0; i < pointsCount; i++) {
-					m_polygonVertices.push_back({ (float)points[i].x, (float)points[i].y, (float)polyLine.mbrBox.height, 200, 200, 50, 255 });
-				}
-
-				continue; // 등고선은 두께가 없으므로 스킵
-			}
-			*/
 
 
 			// 두께있는 라인을 폴리곤으로 표현 
@@ -304,10 +298,125 @@ void MeshManager::BuildPolyLineMesh()
 		m_lineDrawInfos[dataId] = { lineIndexStart, lineIndexCount, 0, 0 };
 	}
 
+}
+
+/*
+void MeshManager::BuildContourTINMesh()
+{
+	const int32_t polyLineCount = static_cast<int32_t>(m_layer.polyLineObjects.size());
+
+	// (x,y,z) 수집 z는 등고선 고도
+	std::vector<glm::dvec3> rawPoints;
+	rawPoints.reserve(100000);
+
+	std::vector<glm::dvec2> subPointsBuffer;
+	subPointsBuffer.reserve(100000);
+
+	int64_t rdpTotalMicroseconds = 0;
+
+	for (int32_t dataId = 0; dataId < polyLineCount; ++dataId) {
+		PolyObject& polyLine = m_layer.polyLineObjects[dataId];
+		const double elev = polyLine.mbrBox.height; // QuadTree InsertData -> SetHeight(cont) 반영
+
+		for (size_t partNum = 0; partNum < polyLine.parts.size(); ++partNum) {
+			const int32_t startPoint = polyLine.parts[partNum];
+			const int32_t endPoint = (partNum + 1 < polyLine.parts.size())
+				? polyLine.parts[partNum + 1]
+				: static_cast<int32_t>(polyLine.points.size());
+			if (endPoint - startPoint < 2) continue;
+
+			auto rdpStart = std::chrono::steady_clock::now();
+			subPointsBuffer.assign(
+				polyLine.points.begin() + startPoint,
+				polyLine.points.begin() + endPoint);
+			std::vector<glm::dvec2> points = RamerDouglasPeucker(subPointsBuffer);
+			rdpTotalMicroseconds += static_cast<int64_t>(
+				std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - rdpStart).count());
+
+			for (const auto& p : points)
+				rawPoints.push_back({ p.x, p.y, elev });
+		}
+	}
+
+	// XY 기준 중복 제거 (정렬 후 동일 좌표 병합)
+	std::vector<glm::dvec3> tinPoints;
+	tinPoints.reserve(rawPoints.size());
+	{
+		struct PointIndex { double x, y, z; };
+		std::vector<PointIndex> sortPts;
+		sortPts.reserve(rawPoints.size());
+		for (const auto& p : rawPoints)
+			sortPts.push_back({ p.x, p.y, p.z });
+
+		std::sort(sortPts.begin(), sortPts.end(), [](const PointIndex& a, const PointIndex& b) {
+			return (a.x != b.x) ? a.x < b.x : a.y < b.y;
+		});
+
+		for (size_t i = 0; i < sortPts.size(); ++i) {
+			if (i > 0 && sortPts[i].x == sortPts[i - 1].x && sortPts[i].y == sortPts[i - 1].y)
+				continue; // 같은 XY면 먼저 나온 고도 유지
+			tinPoints.push_back({ sortPts[i].x, sortPts[i].y, sortPts[i].z });
+		}
+	}
+
+	m_polygonVertices.clear();
+	m_polygonIndices.clear();
+	m_lineIndices.clear();
+
+	auto clearDrawInfos = [&]() {
+		for (int32_t i = 0; i < polyLineCount; ++i) {
+			m_polygonDrawInfos[i] = { 0, 0, 0, 0 };
+			m_lineDrawInfos[i] = { 0, 0, 0, 0 };
+		}
+	};
+
+	if (tinPoints.size() < 3) {
+		clearDrawInfos();
+		return;
+	}
+
+	// CDT 입력용 2D 점
+	std::vector<glm::dvec2> pts2d(tinPoints.size());
+	for (size_t i = 0; i < tinPoints.size(); ++i)
+		pts2d[i] = { tinPoints[i].x, tinPoints[i].y };
+
+	std::vector<uint32_t> triIndices = m_triangulate.TriangulatePointsDelaunay(pts2d);
+	if (triIndices.size() < 3) {
+		clearDrawInfos();
+		return;
+	}
+
+	// 버텍스 (Z = 등고선 고도)
+	m_polygonVertices.reserve(tinPoints.size());
+	for (const auto& p : tinPoints) {
+		m_polygonVertices.push_back({
+			static_cast<float>(p.x),
+			static_cast<float>(p.y),
+			static_cast<float>(p.z),
+			160, 180, 140, 255
+			});
+	}
+	m_polygonIndices = std::move(triIndices);
+
+	const uint32_t vertCount = static_cast<uint32_t>(m_polygonVertices.size());
+	const uint32_t indexCount = static_cast<uint32_t>(m_polygonIndices.size());
+
+	// TIN은 레이어당 1메쉬 → dataId 0에만 할당 (중복 draw 방지)
+	for (int32_t i = 0; i < polyLineCount; ++i) {
+		if (i == 0)
+			m_polygonDrawInfos[i] = { 0, indexCount, 0, vertCount };
+		else
+			m_polygonDrawInfos[i] = { 0, 0, 0, 0 };
+		m_lineDrawInfos[i] = { 0, 0, 0, 0 };
+	}
+
 	TCHAR debugText[256];
-	_stprintf_s(debugText, _T("[TIME] RDP 전체: %.3f ms\n"), rdpTotalMicroseconds / 1000.0);
+	_stprintf_s(debugText, _T("[TIME] Contour RDP: %.3f ms | TIN V=%u T=%u\n"),
+		rdpTotalMicroseconds / 1000.0, vertCount, indexCount / 3);
 	OutputDebugString(debugText);
 }
+*/
 
 // 면(지붕 + 벽) 메쉬 빌드. 폴리곤 객체만 대상
 void MeshManager::BuildPolygonMesh()
@@ -335,7 +444,7 @@ void MeshManager::BuildPolygonMesh()
 	});
 
 	auto cdtEnd = std::chrono::high_resolution_clock::now();
-	OutputDebugStringA(("[TIME] CDT 삼각분할(병렬) : " + std::to_string(std::chrono::duration<double, std::milli>(cdtEnd - cdtStart).count()) + " ms\n").c_str());
+	OutputDebugStringA(("[TIME] CDT 삼각분할 : " + std::to_string(std::chrono::duration<double, std::milli>(cdtEnd - cdtStart).count()) + " ms\n").c_str());
 
 
 	// 루프 돌기 전 밖에서 한 번에 계산

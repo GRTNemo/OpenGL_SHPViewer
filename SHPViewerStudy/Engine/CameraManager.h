@@ -33,6 +33,8 @@ private:
 
 	FrustumPlane m_frustumPlanes[6]; // 절두체 평면 (좌, 우, 하, 상, 근, 원)
 
+	double nearPlane = 1.0;
+	double farPlane = 1500000.0;
 
 public:
 	float moveSpeedCorrection = 0.002f; // 이동 속도 보정

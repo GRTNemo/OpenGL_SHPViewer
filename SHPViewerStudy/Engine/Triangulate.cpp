@@ -104,3 +104,36 @@ std::vector<uint32_t> Triangulate::TriangulatePolygonCDT(const PolyObject& polyg
 
 	return triIndices;
 }
+
+// 점 집합 Delaunay 삼각분할 (등고선 TIN)
+std::vector<uint32_t> Triangulate::TriangulatePointsDelaunay(const std::vector<glm::dvec2>& points)
+{
+	std::vector<uint32_t> triIndices;
+	if (points.size() < 3) return triIndices;
+
+	CDT::Triangulation<double> cdt(
+		CDT::VertexInsertionOrder::Auto,
+		CDT::IntersectingConstraintEdges::TryResolve,
+		1e-10
+	);
+
+	try {
+		cdt.insertVertices(
+			points.begin(), points.end(),
+			[](const glm::dvec2& p) { return p.x; },
+			[](const glm::dvec2& p) { return p.y; }
+		);
+		cdt.eraseSuperTriangle();
+
+		triIndices.reserve(cdt.triangles.size() * 3);
+		for (const auto& tri : cdt.triangles) {
+			triIndices.push_back(static_cast<uint32_t>(tri.vertices[0]));
+			triIndices.push_back(static_cast<uint32_t>(tri.vertices[1]));
+			triIndices.push_back(static_cast<uint32_t>(tri.vertices[2]));
+		}
+	}
+	catch (const std::exception&) {
+		triIndices.clear();
+	}
+	return triIndices;
+}

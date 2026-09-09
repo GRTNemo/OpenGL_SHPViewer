@@ -127,57 +127,96 @@ void EditObject::ScaleObject(glm::dvec3& scaleDelta)
 void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
 {
     m_isEdittingObject = false;
-    //m_uiState->isEditObjectMode = false;
 
-    if (*m_pickingLayerId != -1 && *m_pickingObjectId != -1 && *m_pickingNodeId != -1) {
-        Layer* layer = ResolveLayer(layers, *m_pickingLayerId);
-        if (!layer || layer->m_shapeType != 5) {
-            *m_pickingLayerId  = -1;
-            *m_pickingObjectId = -1;
-            *m_pickingNodeId   = -1;
-            return;
-        }
+    if (*m_pickingLayerId == -1 || *m_pickingObjectId == -1 || *m_pickingNodeId == -1)
+        return;
 
-        MeshManager* mesh          = layer->m_renderer->m_mesh.get();
-        glm::dmat4 transformMatrix = m_editTransform.GetMatrix();
-        glm::dmat4 finalMatrix     = glm::dmat4(1.0);
-
-        finalMatrix = glm::translate(finalMatrix, m_editCenter);
-        finalMatrix = finalMatrix * transformMatrix;
-        finalMatrix = glm::translate(finalMatrix, -m_editCenter);
-
-        PolyObject& object = layer->polygonObjects[*m_pickingObjectId];
-        double minX = std::numeric_limits<double>::max();
-        double minY = std::numeric_limits<double>::max();
-        double maxX = std::numeric_limits<double>::lowest();
-        double maxY = std::numeric_limits<double>::lowest();
-        double originalHeight = object.mbrBox.height;
-
-        for (glm::dvec2& point : object.points) {
-            glm::dvec4 transformedPos = finalMatrix * glm::dvec4(point.x, point.y, 0.0, 1.0);
-            point.x = transformedPos.x;
-            point.y = transformedPos.y;
-            minX = std::min(minX, point.x); maxX = std::max(maxX, point.x);
-            minY = std::min(minY, point.y); maxY = std::max(maxY, point.y);
-        }
-
-        glm::dvec4 transformedRoof = finalMatrix * glm::dvec4(m_editCenter.x, m_editCenter.y, originalHeight, 1.0);
-        double height = transformedRoof.z;
-
-        object.SetMBRBox(minX, minY, maxX, maxY);
-        object.mbrBox.height = height;
-
-        layer->m_isDirty = true;
-        layer->m_quadTree->UpdateTransformObject(*m_pickingNodeId, *m_pickingObjectId);
-
-        // CDT 재삼각분할이 필요하므로 GPU 버퍼는 부분갱신(glBufferSubData) 대신 전체 재빌드
-        layer->m_renderer->m_mesh->BuildMesh();
-        layer->m_renderer->m_mesh->BuildFakeMeshes();
+    Layer* layer = ResolveLayer(layers, *m_pickingLayerId);
+    if (!layer || layer->m_shapeType != 5) {
+        *m_pickingLayerId = -1;
+        *m_pickingObjectId = -1;
+        *m_pickingNodeId = -1;
+        return;
     }
 
-    *m_pickingLayerId  = -1;
+    glm::dmat4 transformMatrix = m_editTransform.GetMatrix();
+
+    glm::dmat4 finalMatrix(1.0);
+    finalMatrix = glm::translate(finalMatrix, m_editCenter);
+    finalMatrix = finalMatrix * transformMatrix;
+    finalMatrix = glm::translate(finalMatrix, -m_editCenter);
+
+    PolyObject& object = layer->polygonObjects[*m_pickingObjectId];
+    const double originalHeight = object.mbrBox.height;
+
+    // 1. 발자국(xy) 변환
+    double minX = std::numeric_limits<double>::max();
+    double minY = std::numeric_limits<double>::max();
+    double maxX = std::numeric_limits<double>::lowest();
+    double maxY = std::numeric_limits<double>::lowest();
+
+    for (glm::dvec2& point : object.points) {
+        glm::dvec4 tp = finalMatrix * glm::dvec4(point.x, point.y, 0.0, 1.0);
+        point.x = tp.x;
+        point.y = tp.y;
+
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minY = std::min(minY, point.y);
+        maxY = std::max(maxY, point.y);
+    }
+
+    // 2. 높이 계산
+    double height = originalHeight * m_editTransform.scale.z
+        + m_editTransform.position.z;
+    if (height < 0.1)
+        height = 0.1;
+
+    // 3. MBR xy 갱신
+    object.SetMBRBox(minX, minY, maxX, maxY);
+
+    // 4. (권장) DBF 높이도 같이 갱신 → 이후 SetHeight가 덮어써도 새 값 유지
+    {
+        DBFTable& dbf = layer->m_dbfTable;
+        int32_t recordId = (object.dbfRecordId >= 0) ? object.dbfRecordId : *m_pickingObjectId;
+        if (dbf.heightPos != -1 &&
+            recordId >= 0 &&
+            recordId < static_cast<int32_t>(dbf.doubleColumns[dbf.heightPos].size()))
+        {
+            dbf.doubleColumns[dbf.heightPos][recordId] = height;
+        }
+    }
+
+    // 5. 쿼드트리 갱신
+    layer->m_isDirty = true;
+
+    BoundingBox& objectBox = object.mbrBox;
+    BoundingBox& layerBox = layer->m_boundingBox;
+
+    if (!layerBox.IsInclude(objectBox)) {
+        // 루트 밖으로 나감 → 레이어 박스 확장 후 전체 재빌드
+        TCHAR buf[256];
+        _stprintf_s(buf, _T("[SaveEdit] 루트노드 밖으로 이동 → QuadTree 전체 재빌드\n"));
+        OutputDebugString(buf);
+
+        layerBox = layerBox.CombineBox(objectBox);
+        layer->m_quadTree->BuildQuadTree();
+    }
+    else {
+        // 루트 안 → 기존 노드에서 빼고 다시 삽입
+        layer->m_quadTree->UpdateTransformObject(*m_pickingNodeId, *m_pickingObjectId);
+    }
+
+    // 6. height는 트리 갱신(InsertData→SetHeight) 이후에 최종 확정
+    object.mbrBox.height = height;
+
+    // 7. 메쉬 재빌드
+    layer->m_renderer->m_mesh->BuildMesh();
+    layer->m_renderer->m_mesh->BuildFakeMeshes();
+
+    *m_pickingLayerId = -1;
     *m_pickingObjectId = -1;
-    *m_pickingNodeId   = -1;
+    *m_pickingNodeId = -1;
 }
 
 // 객체 편집 취소, 원본 데이터에 적용하지 않고 편집 모드 종료

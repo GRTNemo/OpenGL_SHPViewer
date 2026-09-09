@@ -39,6 +39,14 @@ void Renderer::Render(CameraManager& camera, UIState& uiState, UISize& uiSize, b
 
 		m_currentRenderCount     = static_cast<int32_t>(m_renderObjectIds.size());
 		m_currentRenderFakeCount = static_cast<int32_t>(m_quadTree.m_visibleNodeFakeObjIds.size());
+
+		// 등고선 TIN: 보이면 전체 메쉬 1회
+		/*
+		if (m_quadTree.m_layer.m_isContour && !m_renderObjectIds.empty()) {
+			m_renderObjectIds.clear();
+			m_renderObjectIds.push_back(0);
+		}
+		*/
 	}
 
 	// 면 가시 인덱스, 가시 인덱스를 모아서 GPU에 stream 업로드

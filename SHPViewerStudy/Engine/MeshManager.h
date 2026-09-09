@@ -47,6 +47,7 @@ public:
 	void BuildMesh();         // 메쉬 빌드 진입점
 	void BuildPointMesh();    // 점 메쉬 빌드
 	void BuildPolyLineMesh(); // 선 메쉬 빌드
+	void BuildContourTINMesh();
 	void BuildPolygonMesh();  // 면 메쉬 빌드
 	void BuildFakeMeshes();   // LOD용 간략화된 메쉬 빌드
 	void BuildConvexHullNode(QuadTreeNode& node); // 노드 대표 메쉬, 볼록 껍질 빌드

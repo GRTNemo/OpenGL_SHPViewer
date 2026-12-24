@@ -180,6 +180,13 @@ void UpdateBuildings(Options options, TileStore& store)
 	options.box[0] = northWest.x; options.box[1] = southEast.y; options.box[2] = southEast.x; options.box[3] = northWest.y;
 
 	HeightLevel ground(World::kTerrainMaxZoom);
+	// 타일 둘레에 저장된 옆 칸의 높이. 휴전선처럼 옆 타일이 없는 곳에서 0m 대신 사용
+	auto border = std::make_shared<std::unordered_map<uint64_t, float>>();
+	auto key = [](int64_t x, int64_t y) { return (static_cast<uint64_t>(x) << 32) | static_cast<uint32_t>(y); };
+	ground.outside = [border, key](double x, double y, int32_t) {
+		auto found = border->find(key(std::llround(x * HeightLevel::kBlock), std::llround(y * HeightLevel::kBlock)));
+		return found == border->end() ? 0.0f : found->second;
+	};
 	std::vector<uint8_t> data;
 	for (int32_t y = first.y * scale - 1; y <= (last.y + 1) * scale; y++) for (int32_t x = first.x * scale - 1; x <= (last.x + 1) * scale; x++) { // 경계에 걸친 건물이 있어 한 장씩 더 읽음
 		World::TerrainTile tile;
@@ -187,6 +194,10 @@ void UpdateBuildings(Options options, TileStore& store)
 		if (!World::DecodeTerrain(data.data(), data.size(), tile)) throw std::runtime_error("지형 타일을 읽을 수 없음");
 		HeightLevel::Block& block = ground.Add(x, y);
 		for (int32_t row = 0; row < HeightLevel::kBlock; row++) for (int32_t column = 0; column < HeightLevel::kBlock; column++) block[row * HeightLevel::kBlock + column] = World::PackHeight(tile.Height(column, row));
+		for (int32_t i = -1; i <= World::kGridSize; i++) for (int32_t edge : { -1, HeightLevel::kBlock, World::kGridSize }) {
+			(*border)[key(x * 64ll + edge, y * 64ll + i)] = tile.Height(edge, i);
+			(*border)[key(x * 64ll + i, y * 64ll + edge)] = tile.Height(i, edge);
+		}
 	}
 	for (int32_t z = top; z <= zoom; z++) for (int32_t y = first.y << (z - top); y < (last.y + 1) << (z - top); y++) for (int32_t x = first.x << (z - top); x < (last.x + 1) << (z - top); x++) store.Delete(World::TileId(World::TileLayer::Building, z, x, y));
 	ConvertBuildings(options, store, ground);

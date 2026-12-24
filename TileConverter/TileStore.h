@@ -14,7 +14,8 @@ public:
 	{
 		if (sqlite3_open(utf8Path.c_str(), &m_db) != SQLITE_OK) throw std::runtime_error("타일 파일을 만들 수 없음: " + utf8Path);
 		sqlite3_busy_timeout(m_db, 20000); // 뷰어가 읽는 중이면 기다림
-		if (!isUpdate) Run("PRAGMA page_size=8192; PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-200000;");
+		Run("PRAGMA cache_size=-200000"); // 고치는 내용이 다 들어가야 마지막 저장 순간에만 파일이 잠김
+		if (!isUpdate) Run("PRAGMA page_size=8192; PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;");
 		Run("CREATE TABLE IF NOT EXISTS tiles(id INTEGER PRIMARY KEY, data BLOB NOT NULL);"
 			"CREATE TABLE IF NOT EXISTS source(id INTEGER PRIMARY KEY, kind TEXT, path TEXT, size INTEGER, modified INTEGER, records INTEGER);"
 			"CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT);");

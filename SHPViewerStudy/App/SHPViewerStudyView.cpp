@@ -829,14 +829,15 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "map")       settings.isShowMap = isOn;
 			if (values[0] == "building")  settings.isShowBuilding = isOn;
 			if (values[0] == "shadow")    settings.isShowShadow = isOn;
+			if (values[0] == "ambient")   settings.isShowAmbient = isOn;
 			if (values[0] == "fog")       settings.isShowFog = isOn;
 			if (values[0] == "satellite") settings.mapStyle = isOn ? World::MapStyle::Satellite : World::MapStyle::Base;
 			if (values[0] == "globe")     settings.isGlobe = isOn;
 			if (values[0] == "hour")      settings.hour = std::stod(values[1]);
 			if (values[0] == "samples")   settings.samples = std::stoi(values[1]);
 			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
-			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
 			if (values[0] == "rebuild")   { StartRebuild(); if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); } }
+			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
 			if (values[0] == "click" && values.size() >= 3) m_content.OnClick(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "run")       for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0); // 콘텐츠 시간을 몇 초 진행
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1

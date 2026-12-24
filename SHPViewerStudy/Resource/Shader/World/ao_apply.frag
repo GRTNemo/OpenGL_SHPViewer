@@ -1,0 +1,26 @@
+#include "common.glsl"
+uniform highp sampler2D u_depth;
+uniform sampler2D u_occlusion;
+uniform vec4 u_view;
+out vec4 o_color;
+
+float distanceAt(vec2 pixel)
+{
+	float depth = texelFetch(u_depth, ivec2(clamp(pixel, vec2(0.0), u_view.xy - 1.0)), 0).r;
+	vec4 p = u_inverseViewProjection * vec4(pixel / u_view.xy * 2.0 - 1.0, u_view.w > 0.5 ? depth : depth * 2.0 - 1.0, 1.0);
+	return length(p.xyz / p.w);
+}
+
+// 거리가 비슷한 이웃끼리만 평균 내서 건물 윤곽 밖으로 번지지 않게 함
+void main()
+{
+	vec2 pixel = gl_FragCoord.xy;
+	float center = distanceAt(pixel), sum = 0.0, weight = 0.0;
+	ivec2 base = ivec2(floor(pixel * 0.5 - 0.5)), last = textureSize(u_occlusion, 0) - 1;
+	for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
+		ivec2 cell = clamp(base + ivec2(x, y), ivec2(0), last);
+		float w = 1.0 / (1e-4 + abs(distanceAt(vec2(cell) * 2.0 + 1.5) - center) / center);
+		sum += texelFetch(u_occlusion, cell, 0).r * w; weight += w;
+	}
+	o_color = vec4(vec3(sum / weight), 1.0);
+}

@@ -46,7 +46,8 @@ namespace World
 
 		bool isOk = m_terrainProgram.Create("terrain.vert", "terrain.frag") && m_buildingProgram.Create("building.vert", "building.frag")
 			&& m_terrainShadow.Create("terrain.vert", "empty.frag", "#define SHADOW\n") && m_buildingShadow.Create("building.vert", "empty.frag", "#define SHADOW\n")
-			&& m_skyProgram.Create("sky.vert", "sky.frag") && m_selectProgram.Create("select.vert", "select.frag") && m_poleProgram.Create("pole.vert", "terrain.frag") && m_objects.Create();
+			&& m_skyProgram.Create("sky.vert", "sky.frag") && m_selectProgram.Create("select.vert", "select.frag") && m_poleProgram.Create("pole.vert", "terrain.frag")
+			&& m_ambientProgram.Create("screen.vert", "ao.frag") && m_ambientApply.Create("screen.vert", "ao_apply.frag") && m_objects.Create();
 		if (!isOk) return false;
 
 		glGenBuffers(1, &m_uniformBuffer);
@@ -90,7 +91,6 @@ namespace World
 		return true;
 	}
 
-	void WorldScene::Shutdown()
 	void WorldScene::ReloadBuildings()
 	{
 		if (!m_isReady) return;
@@ -102,6 +102,7 @@ namespace World
 		Redraw();
 	}
 
+	void WorldScene::Shutdown()
 	{
 		if (!m_isReady) return;
 		m_isReady = false;
@@ -114,13 +115,13 @@ namespace World
 		for (Grid& grid : m_grids) { glDeleteVertexArrays(1, &grid.vao); glDeleteBuffers(1, &grid.vertexBuffer); glDeleteBuffers(1, &grid.indexBuffer); }
 		m_objects.Destroy();
 		for (Pole& pole : m_poles) { glDeleteVertexArrays(1, &pole.vao); glDeleteBuffers(2, pole.buffers); glDeleteTextures(1, &pole.texture); pole = Pole(); }
-		const GLuint textures[] = { m_whiteTexture, m_seaHeights, m_seaNormals, m_resolveColor, m_shadowMap };
-		const GLuint targets[]  = { m_sceneTarget, m_resolveTarget, m_shadowTarget };
+		const GLuint textures[] = { m_whiteTexture, m_seaHeights, m_seaNormals, m_resolveColor, m_shadowMap, m_depthMap, m_ambientMap };
+		const GLuint targets[]  = { m_sceneTarget, m_resolveTarget, m_shadowTarget, m_depthTarget, m_ambientTarget };
 		const GLuint renderbuffers[] = { m_sceneColor, m_sceneDepth };
 		const GLuint buffers[] = { m_uniformBuffer, m_selectBuffer };
 		const GLuint vaos[] = { m_emptyVao, m_selectVao };
-		glDeleteTextures(5, textures); glDeleteFramebuffers(3, targets); glDeleteRenderbuffers(2, renderbuffers); glDeleteBuffers(2, buffers); glDeleteVertexArrays(2, vaos);
-		for (Program* program : { &m_terrainProgram, &m_buildingProgram, &m_terrainShadow, &m_buildingShadow, &m_skyProgram, &m_selectProgram, &m_poleProgram }) program->Destroy();
+		glDeleteTextures(7, textures); glDeleteFramebuffers(5, targets); glDeleteRenderbuffers(2, renderbuffers); glDeleteBuffers(2, buffers); glDeleteVertexArrays(2, vaos);
+		for (Program* program : { &m_terrainProgram, &m_buildingProgram, &m_terrainShadow, &m_buildingShadow, &m_skyProgram, &m_selectProgram, &m_poleProgram, &m_ambientProgram, &m_ambientApply }) program->Destroy();
 	}
 
 	void WorldScene::ApplySettings()
@@ -134,9 +135,9 @@ namespace World
 				m_camera.lon = 127.8; m_camera.lat = 36.0; m_camera.height = 900000.0; m_camera.heading = m_camera.tilt = 0.0;
 			}
 		}
-		Redraw();
 		if (!m_frame.isGlobe) m_camera.height = (std::min)(m_camera.height, 2.0e6);
 		m_camera.Update(m_frame);
+		Redraw();
 	}
 
 	// 한 변이 1, 2, 4 ... 64칸인 격자와 옆 타일과의 틈을 가리는 치마
@@ -593,10 +594,10 @@ namespace World
 				glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, texture ? texture : m_whiteTexture);
 				program.Set("u_imageRect", imageRect);
 				program.Set("u_hasImage", texture ? 1.0f : 0.0f);
-			}
 				// 물결 무늬는 줌 15 타일 하나에 꼭 맞게 되풀이되므로 줌이 달라도 이어짐
 				const int32_t deeper = (std::max)(node.key.z - 15, 0), mask = (1 << deeper) - 1;
 				program.Set("u_waveRect", glm::vec4(static_cast<float>(node.key.x & mask) / (mask + 1), static_cast<float>(node.key.y & mask) / (mask + 1), node.key.z >= 10 ? std::ldexp(1.0f, 15 - node.key.z) : 0.0f, 0.0f));
+			}
 			// 바다는 평면이면 한 칸으로 충분하고, 지구는 굽은 모양을 위해 칸이 필요
 			const Grid& grid = m_grids[terrain ? (std::max)(6 - difference, 0) : m_frame.isGlobe && node.key.z < 10 ? 5 : 1];
 			glBindVertexArray(grid.vao);
@@ -734,8 +735,8 @@ namespace World
 	{
 		if (width == m_targetWidth && height == m_targetHeight && m_settings.samples == m_targetSamples) return;
 		m_targetWidth = width; m_targetHeight = height; m_targetSamples = m_settings.samples;
-		if (!m_sceneTarget) { glGenFramebuffers(1, &m_sceneTarget); glGenFramebuffers(1, &m_resolveTarget); }
-		glDeleteRenderbuffers(1, &m_sceneColor); glDeleteRenderbuffers(1, &m_sceneDepth); glDeleteTextures(1, &m_resolveColor);
+		if (!m_sceneTarget) { glGenFramebuffers(1, &m_sceneTarget); glGenFramebuffers(1, &m_resolveTarget); glGenFramebuffers(1, &m_depthTarget); glGenFramebuffers(1, &m_ambientTarget); }
+		glDeleteRenderbuffers(1, &m_sceneColor); glDeleteRenderbuffers(1, &m_sceneDepth); glDeleteTextures(1, &m_resolveColor); glDeleteTextures(1, &m_depthMap); glDeleteTextures(1, &m_ambientMap);
 		GLint maxSamples = 1; glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
 		int32_t samples = m_settings.samples > 1 ? (std::min)(m_settings.samples, maxSamples) : 0;
 		glGenRenderbuffers(1, &m_sceneColor); glBindRenderbuffer(GL_RENDERBUFFER, m_sceneColor);
@@ -750,6 +751,45 @@ namespace World
 		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
 		glBindFramebuffer(GL_FRAMEBUFFER, m_resolveTarget);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_resolveColor, 0);
+
+		// 구석 음영: 깊이는 화면과 같은 크기, 음영은 가로세로 절반
+		auto create = [](GLuint& texture, GLenum format, int32_t w, int32_t h) {
+			glGenTextures(1, &texture); glBindTexture(GL_TEXTURE_2D, texture);
+			glTexStorage2D(GL_TEXTURE_2D, 1, format, w, h);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		};
+		create(m_depthMap, GL_DEPTH_COMPONENT32F, width, height);
+		glBindFramebuffer(GL_FRAMEBUFFER, m_depthTarget);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depthMap, 0);
+		create(m_ambientMap, GL_R8, (width + 1) / 2, (height + 1) / 2);
+		glBindFramebuffer(GL_FRAMEBUFFER, m_ambientTarget);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_ambientMap, 0);
+	}
+
+	// 건물 사이나 벽 아래처럼 하늘이 덜 보이는 곳을 어둡게 함
+	void WorldScene::DrawAmbient(int32_t width, int32_t height)
+	{
+		const float radius = 14.0f, range = 3500.0f;
+		if (!m_settings.isShowAmbient || !m_settings.isShowShadow || m_nearest > range) return;
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneTarget); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_depthTarget);
+		glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+
+		const glm::vec4 view(width, height, m_pixelsPerRadian, m_isReversedZ ? 1.0f : 0.0f);
+		glDisable(GL_DEPTH_TEST);
+		glBindVertexArray(m_emptyVao);
+		glBindFramebuffer(GL_FRAMEBUFFER, m_ambientTarget);
+		glViewport(0, 0, (width + 1) / 2, (height + 1) / 2);
+		glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, m_depthMap);
+		m_ambientProgram.Use(); m_ambientProgram.Set("u_depth", 0); m_ambientProgram.Set("u_view", view); m_ambientProgram.Set("u_radius", radius); m_ambientProgram.Set("u_range", range);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, m_sceneTarget);
+		glViewport(0, 0, width, height);
+		glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, m_ambientMap);
+		m_ambientApply.Use(); m_ambientApply.Set("u_depth", 0); m_ambientApply.Set("u_occlusion", 1); m_ambientApply.Set("u_view", view);
+		glEnable(GL_BLEND); glBlendFunc(GL_ZERO, GL_SRC_COLOR); // 그려진 색에 곱함
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST);
 	}
 
 	void WorldScene::Render(int32_t x, int32_t y, int32_t width, int32_t height)
@@ -843,6 +883,7 @@ namespace World
 		m_skyProgram.Use(); m_skyProgram.Set("u_farDepth", m_isReversedZ ? 0.0f : 1.0f); m_skyProgram.Set("u_shadowMap", 3);
 		glBindVertexArray(m_emptyVao);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
+		DrawAmbient(width, height);
 		DrawSelection();
 		m_objects.DrawOverlay(width, height);
 		glDepthMask(GL_TRUE);

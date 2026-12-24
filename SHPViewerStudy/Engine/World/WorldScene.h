@@ -16,6 +16,7 @@ namespace World
 		bool     isGlobe = false;
 		MapStyle mapStyle = MapStyle::Base;
 		bool     isShowMap = true, isShowBuilding = true, isShowShadow = true, isShowFog = true;
+		bool     isShowAmbient = true; // 건물 사이 구석을 어둡게 (그림자를 켰을 때만)
 		double   hour = 14.0;      // 한국 시각
 		int32_t  dayOfYear = 266;  // 9월 23일
 		int32_t  samples = 4;      // MSAA
@@ -75,8 +76,8 @@ namespace World
 		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const;
 		void Select(const PickResult& pick);                    // 고른 건물 강조
 		const std::string& TileFile() const { return m_tileFile; }
-		const std::string& WorldFile() const { return m_worldFile; }
 		void ReloadBuildings(); // 타일 파일의 건물이 바뀌었을 때 다시 읽음
+		const std::string& WorldFile() const { return m_worldFile; }
 
 	private:
 		struct TerrainEntry  { std::unique_ptr<TerrainData> data; GLuint heights = 0, normals = 0; uint64_t used = 0; };
@@ -109,6 +110,7 @@ namespace World
 		void DrawTerrain(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
 		void DrawBuildings(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
 		void DrawSelection();
+		void DrawAmbient(int32_t width, int32_t height);
 		void SetPatch(Program& program, const TilePatch& patch);
 		const TerrainEntry* FindTerrain(const TileKey& key, TileKey& found) const; // 자신이나 가장 가까운 상위 타일
 		void CreateGrids();
@@ -145,11 +147,12 @@ namespace World
 		Cascade    m_cascades[kCascadeCount];
 		int32_t    m_cascadeCount = kCascadeCount; // 이번 프레임에 쓰는 그림자 맵 수
 
-		Program m_terrainProgram, m_buildingProgram, m_terrainShadow, m_buildingShadow, m_skyProgram, m_selectProgram, m_poleProgram;
+		Program m_terrainProgram, m_buildingProgram, m_terrainShadow, m_buildingShadow, m_skyProgram, m_selectProgram, m_poleProgram, m_ambientProgram, m_ambientApply;
 		GLuint  m_uniformBuffer = 0, m_emptyVao = 0, m_whiteTexture = 0, m_seaHeights = 0, m_seaNormals = 0;
 		struct Grid { GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; } m_grids[7]; // 한 변 1, 2, 4 ... 64칸
 		GLuint  m_sceneTarget = 0, m_sceneColor = 0, m_sceneDepth = 0, m_resolveTarget = 0, m_resolveColor = 0;
 		int32_t m_targetWidth = 0, m_targetHeight = 0, m_targetSamples = 0;
+		GLuint  m_depthTarget = 0, m_depthMap = 0, m_ambientTarget = 0, m_ambientMap = 0;
 		GLuint  m_shadowTarget = 0, m_shadowMap = 0;
 		bool    m_isReversedZ = false; // EXT_clip_control이 있으면 먼 곳까지 정밀한 거꾸로 된 깊이 사용
 

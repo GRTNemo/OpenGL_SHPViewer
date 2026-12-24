@@ -6,10 +6,26 @@ in vec3 v_east;
 in vec2 v_heightUv;
 in vec2 v_imageUv;
 in float v_height;
+in vec2 v_waveUv;
 uniform sampler2D u_normals;
 uniform sampler2D u_image;
 uniform float u_hasImage;
 out vec4 o_color;
+
+// 물결의 기울기 (동쪽, 북쪽). 화면의 한 점보다 잘게 보이는 물결은 어른거리지 않게 없앰
+vec2 waveSlope()
+{
+	const vec3 waves[7] = vec3[7](vec3(17.0, 9.0, 0.020), vec3(-13.0, 29.0, 0.020), vec3(41.0, 23.0, 0.018), vec3(-37.0, 58.0, 0.016), vec3(83.0, -31.0, 0.016), vec3(61.0, 107.0, 0.014), vec3(-149.0, 71.0, 0.012)); // 줌 15 타일 하나에 들어가는 물결 수(동, 남)와 기울기
+	float pixel = max(length(dFdx(v_waveUv)), length(dFdy(v_waveUv)));
+	if (pixel <= 0.0) return vec2(0.0); // 넓은 타일과 극지방은 물결을 그리지 않음
+	vec2 slope = vec2(0.0);
+	vec2 bend = 0.004 * sin(6.2831853 * (v_waveUv.yx * vec2(5.0, 7.0))); // 줄무늬처럼 곧지 않게
+	for (int i = 0; i < 7; i++) {
+		float size = length(waves[i].xy);
+		slope += waves[i].xy / size * waves[i].z * cos(6.2831853 * dot(waves[i].xy, v_waveUv + bend) + float(i) * 1.7) * (1.0 - smoothstep(0.12, 0.4, pixel * size));
+	}
+	return vec2(slope.x, -slope.y);
+}
 
 void main()
 {
@@ -26,8 +42,11 @@ void main()
 	if (abs(v_height) < 0.12) { // 바다: 하늘이 비치고 해 쪽이 반짝임
 		vec3 view = normalize(-v_position);
 		float day = mix(1.0, smoothstep(-0.12, 0.15, dot(up, u_sunDirection.xyz)), u_sunColor.w);
-		float fresnel = 0.02 + 0.6 * pow(1.0 - max(dot(view, up), 0.0), 5.0);
-		vec3 reflected = reflect(-view, up);
+		vec2 slope = waveSlope();
+		vec3 surface = normalize(up + east * slope.x + north * slope.y);
+		float fresnel = 0.02 + 0.6 * pow(1.0 - max(dot(view, surface), 0.0), 5.0);
+		vec3 reflected = reflect(-view, surface);
+		reflected = normalize(reflected + up * max(0.02 - dot(reflected, up), 0.0)); // 물 아래를 비추지 않게
 		color = mix(color, skyColor(reflected) * day, fresnel * (1.0 - 0.7 * u_sunColor.w));
 		color += u_sunColor.rgb * pow(max(dot(reflected, u_sunDirection.xyz), 0.0), 180.0) * 0.5 * visibility;
 	}

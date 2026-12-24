@@ -3,6 +3,7 @@
 layout(location = 0) in vec3 a_grid;      // 타일 안 위치(0~1), z: 1이면 틈을 가리는 치마
 uniform vec4  u_heightRect;               // 높이 타일 안에서 이 타일이 차지하는 위치(xy)와 크기(zw)
 uniform vec4  u_imageRect;                // 지도 그림 안에서 이 타일이 차지하는 위치와 크기
+uniform vec4  u_waveRect;                 // 물결 무늬 안에서 이 타일의 위치(xy)와 크기(z)
 uniform float u_skirt;
 uniform float u_heightStep;               // 높이 저장 단위 (m)
 uniform highp usampler2D u_heights;
@@ -15,6 +16,7 @@ out vec3 v_east;
 out vec2 v_heightUv;
 out vec2 v_imageUv;
 out float v_height;
+out vec2 v_waveUv;
 #endif
 
 float cellHeight(ivec2 cell) { return float(texelFetch(u_heights, clamp(cell, ivec2(0), ivec2(64)) + 1, 0).r) * u_heightStep - 200.0; }
@@ -46,6 +48,7 @@ void main()
 	v_heightUv = (heightUv * 64.0 + 0.5) / 65.0;
 	v_imageUv = u_imageRect.xy + a_grid.xy * u_imageRect.zw;
 	v_height = height;
+	v_waveUv = u_waveRect.xy + a_grid.xy * u_waveRect.z;
 	gl_Position = u_viewProjection * vec4(position, 1.0);
 #endif
 }

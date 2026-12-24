@@ -594,6 +594,9 @@ namespace World
 				program.Set("u_imageRect", imageRect);
 				program.Set("u_hasImage", texture ? 1.0f : 0.0f);
 			}
+				// 물결 무늬는 줌 15 타일 하나에 꼭 맞게 되풀이되므로 줌이 달라도 이어짐
+				const int32_t deeper = (std::max)(node.key.z - 15, 0), mask = (1 << deeper) - 1;
+				program.Set("u_waveRect", glm::vec4(static_cast<float>(node.key.x & mask) / (mask + 1), static_cast<float>(node.key.y & mask) / (mask + 1), node.key.z >= 10 ? std::ldexp(1.0f, 15 - node.key.z) : 0.0f, 0.0f));
 			// 바다는 평면이면 한 칸으로 충분하고, 지구는 굽은 모양을 위해 칸이 필요
 			const Grid& grid = m_grids[terrain ? (std::max)(6 - difference, 0) : m_frame.isGlobe && node.key.z < 10 ? 5 : 1];
 			glBindVertexArray(grid.vao);

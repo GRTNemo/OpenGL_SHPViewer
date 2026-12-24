@@ -10,6 +10,7 @@ out vec3 v_east;
 out vec2 v_heightUv;
 out vec2 v_imageUv;
 out float v_height;
+out vec2 v_waveUv;
 void main()
 {
 	v_position = a_position + u_origin;
@@ -18,5 +19,6 @@ void main()
 	v_heightUv = vec2(0.5);
 	v_imageUv = a_image;
 	v_height = a_height;
+	v_waveUv = vec2(0.0);
 	gl_Position = u_viewProjection * vec4(v_position, 1.0);
 }

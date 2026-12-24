@@ -66,10 +66,12 @@ class Grid:
         c, r = np.floor(x).astype(int), np.floor(y).astype(int)
         u, v = (x - c)[None, :], (y - r)[:, None]
         c1 = (c + 1) % self.width
-        rows = np.maximum(self.values[r.min():r.max() + 2], 0)
+        used, place = np.unique(np.concatenate([c, c1]), return_inverse=True)  # 필요한 칸만 읽음
+        left, right = place[:len(c)], place[len(c):]
+        rows = np.maximum(self.values[r.min():r.max() + 2][:, used], 0)
         r = r - r.min()
-        top = rows[r][:, c] * (1 - u) + rows[r][:, c1] * u
-        bottom = rows[r + 1][:, c] * (1 - u) + rows[r + 1][:, c1] * u
+        top = rows[r][:, left] * (1 - u) + rows[r][:, right] * u
+        bottom = rows[r + 1][:, left] * (1 - u) + rows[r + 1][:, right] * u
         return top * (1 - v) + bottom * v
 
     def mean(self, lon, lat, size_lon, size_lat):  # 격자점 둘레 넓이의 평균 (넓은 줌에서 봉우리가 들쭉날쭉하지 않게)

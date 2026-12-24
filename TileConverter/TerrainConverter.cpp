@@ -444,11 +444,20 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 	});
 	timer.Print("삼각분할과 높이 격자");
 
+	// 휴전선 북쪽은 타일이 없어도 땅이므로 가장자리와 상위 줌이 0m로 꺼지지 않게 고도 파일의 높이를 사용
+	if (elevation.IsValid()) ground.outside = [&elevation](double x, double y, int32_t z) {
+		glm::dvec2 p = Geo::TileToLonLat({ x, y }, z);
+		if (p.y < 37.3 || p.x < 124.0 || p.x > 129.5) return 0.0f;
+		float height = elevation.At(p.x, p.y);
+		return !World::IsSouthKorea(p.x, p.y) || (p.y > 37.9 && p.x < 128.4 && height > 10.0f) ? height : 0.0f;
+	};
+
 	// 5. 줌 15부터 차례로 저장하고 상위 줌을 만듦
 	const HeightLevel* level = &ground;
 	std::unique_ptr<HeightLevel> owned;
 	for (int32_t z = zoom; z >= World::kTerrainMinZoom; z--) {
 		std::unique_ptr<HeightLevel> parent = z > World::kTerrainMinZoom ? std::make_unique<HeightLevel>(z - 1) : nullptr;
+		if (parent) parent->outside = level->outside;
 		std::vector<glm::ivec2> tiles = level->Tiles();
 		ParallelFor(tiles.size(), options.threads, 16, [&](size_t i) {
 			World::TerrainTile tile;

@@ -1,10 +1,11 @@
 ﻿#pragma once
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
 #include "World/TileFormat.h"
 
-// 한 줌의 지형 높이. 타일마다 64x64 꼭짓점을 가지고, 값이 없는 곳은 해수면(0m)
+// 한 줌의 지형 높이. 타일마다 64x64 꼭짓점을 가지고, 값이 없는 곳은 outside가 정한 높이(없으면 해수면 0m)
 class HeightLevel
 {
 public:
@@ -24,7 +25,8 @@ public:
 	uint16_t Vertex(int32_t x, int32_t y) const
 	{
 		const Block* block = Find(x >> 6, y >> 6);
-		return block ? (*block)[(y & 63) * kBlock + (x & 63)] : World::PackHeight(0.0f);
+		if (block) return (*block)[(y & 63) * kBlock + (x & 63)];
+		return World::PackHeight(outside ? outside(static_cast<double>(x) / kBlock, static_cast<double>(y) / kBlock, zoom) : 0.0f);
 	}
 	// 타일 좌표(소수)의 높이. 화면에 그리는 지형과 같은 삼각형(왼쪽 위-오른쪽 아래 대각선)으로 보간
 	float Sample(double tileX, double tileY) const
@@ -46,6 +48,7 @@ public:
 	}
 
 	const int32_t zoom;
+	std::function<float(double tileX, double tileY, int32_t zoom)> outside; // 타일이 없는 곳의 높이 (m)
 
 private:
 	static uint64_t Key(int32_t x, int32_t y) { return (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(y); }

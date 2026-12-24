@@ -2,6 +2,7 @@
 #include <random>
 
 #include "LayerManager.h"
+#include "PerfStats.h"
 #include "UI/CPanelRight.h"
 #include "UI/CLayerListCtrl.h"
 
@@ -68,6 +69,7 @@ bool LayerManager::InitRenderer(HWND hWnd, UIState* uiState)
     m_deviceContext = GetDC(hWnd);
     m_uiState = uiState;
     if (!InitEGL(hWnd)) return false;
+    PerfStats::Get().InitGpuTimer();
     for (std::unique_ptr<Layer>& layer : m_layers) layer->m_renderer = std::make_unique<Renderer>(hWnd, *layer, *layer->m_quadTree);
 
     // 셰이더 설정
@@ -164,6 +166,8 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
     // render여부 체크 -> 변화 없으면 그냥 return (CPU/GPU idle, 화면은 이전 프레임 유지)
     if (!m_needRedraw) return;
 
+    PerfStats::Get().BeginFrame();
+
     // 실제 EGL surface 크기 (윈도우와 다를 수 있음 - 리사이즈 중 한 프레임 지연)
     EGLint surficeWidth = 0, surficeHeight = 0;
     eglQuerySurface(m_display, m_surface, EGL_WIDTH,  &surficeWidth);
@@ -234,6 +238,9 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
     DrawDebugRect(hitPoint, 10.0f);
 
     glDisable(GL_SCISSOR_TEST);           // UI 패널 제외한 영역에만 그리기 설정 해제
+    PerfStats::Get().tileMemoryBytes = m_mapManager.GetMemoryBytes();
+    PerfStats::Get().EndFrame();
+    if (m_beforeSwap) m_beforeSwap();
     eglSwapBuffers(m_display, m_surface); // 화면에 그려진 결과 출력 (더블 버퍼링에서 백 버퍼와 프론트 버퍼 교체, 실제로는 GPU가 알아서 최적화해서 처리)
 
     // surface가 아직 윈도우 크기를 못 따라잡았으면 다음 프레임에 다시 그림

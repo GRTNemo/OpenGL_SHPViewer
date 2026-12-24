@@ -430,3 +430,10 @@ FodyWeavers.xsd
 
 # SHP 데이터 (용량이 커서 제외)
 SHPViewerStudy/Resource/ShpFile/
+
+# SHP Viewer: 인증키, 변환한 타일, 검사 결과
+**/Resource/config.ini
+**/TileData/
+*.tiles
+*.tiles-*
+**/inspect_out/

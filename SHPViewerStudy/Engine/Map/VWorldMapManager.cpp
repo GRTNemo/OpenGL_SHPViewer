@@ -4,8 +4,10 @@
 #include "VWorldTexture.h"
 #include "CameraManager.h"
 #include "LayerManager.h"
+#include "PerfStats.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <cmath>
+#include <algorithm>
 
 bool VWorldMapManager::Initialize(const std::wstring& apiKey)
 {
@@ -47,7 +49,7 @@ void VWorldMapManager::Update(CameraManager& camera, LayerManager& layerManager)
         !m_hasPreviousViewProjection ||
         currentViewProjection != m_previousViewProjection;
 
-    if (!cameraChanged)
+    if (!cameraChanged && !isDownloaded) // 새 타일을 받았으면 그릴 목록도 갱신
         return;
 
     m_previousViewProjection = currentViewProjection;
@@ -95,113 +97,88 @@ bool VWorldMapManager::InitShader()
 
     return m_viewProjectionLocation != -1 && m_textureLocation != -1;
 }
+// 타일을 크게 보이는 것만 4장으로 나누며 내려간다 (가까운 곳은 자세히, 먼 곳은 넓은 타일)
 void VWorldMapManager::BuildVisibleTiles(CameraManager& camera)
 {
-    double cameraHeight = std::abs(camera.transform.position.z);
+    const int32_t kRootZoom = 6, kMaxZoom = 19;
+    const size_t  kMaxVisibleTiles = 300;     // 한 화면에 쓰는 타일 최대 개수
+    const double  kSplitRatio = 1.6;          // 타일까지 거리가 타일 한 변의 몇 배보다 가까우면 나눌지
 
-    int32_t zoom = 19;
+    double longitude, latitude;
+    WorldToLonLat(glm::dvec2(camera.transform.position), longitude, latitude);
+    TileKey center = LonLatToTile(longitude, latitude, kRootZoom);
 
-    while (cameraHeight > 256.0)
-    {
-        cameraHeight *= 0.5;
-        zoom--;
-    }
-
-    zoom = glm::clamp(zoom, 6, 19);
-
-    glm::dvec2 groundPoints[9];
-
-    int32_t pointCount = 0;
-
-    for (int32_t y = 0; y < 3; y++)
-    {
-        double ndcY = -1.0 + y * 1.0;
-
-        for (int32_t x = 0; x < 3; x++)
-        {
-            double ndcX = -1.0 + x * 1.0;
-
-            if (GetGroundPoint(camera, ndcX, ndcY, groundPoints[pointCount]))
-                pointCount++;
-        }
-    }
-
-    if (pointCount < 2)
-        return;
-
-    double longitudeMin = std::numeric_limits<double>::max();
-    double latitudeMin  = std::numeric_limits<double>::max();
-    double longitudeMax = std::numeric_limits<double>::lowest();
-    double latitudeMax  = std::numeric_limits<double>::lowest();
-
-    for (int32_t i = 0; i < pointCount; i++) {
-        double longitude;
-        double latitude;
-
-        WorldToLonLat(groundPoints[i], longitude, latitude);
-
-        longitudeMin = std::min(longitudeMin, longitude);
-        longitudeMax = std::max(longitudeMax, longitude);
-        latitudeMin = std::min(latitudeMin, latitude);
-        latitudeMax = std::max(latitudeMax, latitude);
-    }
-
-    TileKey minTile = LonLatToTile(longitudeMin, latitudeMax, zoom);
-    TileKey maxTile = LonLatToTile(longitudeMax, latitudeMin, zoom);
-
-    minTile.x--;
-    minTile.y--;
-    maxTile.x++;
-    maxTile.y++;
+    std::vector<TileKey> level, next;
+    for (int32_t y = -1; y <= 1; y++)
+        for (int32_t x = -1; x <= 1; x++)
+            level.push_back({ kRootZoom, center.x + x, center.y + y });
 
     m_visibleTiles.clear();
+    const int32_t maxIndex = (1 << kRootZoom) - 1;
 
-    int32_t maxTileIndex = (1 << zoom) - 1;
+    // 줌 단계별로 넓혀 가므로 개수 제한에 걸려도 먼 곳부터 빠지지 않고 덜 자세해질 뿐이다
+    while (!level.empty()) {
+        next.clear();
+        for (const TileKey& key : level) {
+            if (key.zoom == kRootZoom && (key.x < 0 || key.y < 0 || key.x > maxIndex || key.y > maxIndex)) continue;
 
-    for (int32_t tileY = minTile.y; tileY <= maxTile.y; tileY++)
-    {
-        if (tileY < 0 || tileY > maxTileIndex)
-            continue;
+            double longitudeMin, latitudeMin, longitudeMax, latitudeMax;
+            TileBounds(key.zoom, key.x, key.y, longitudeMin, latitudeMin, longitudeMax, latitudeMax);
+            BoundingBox box;
+            glm::dvec2 corners[4] = { LonLatToWorld(longitudeMin, latitudeMin), LonLatToWorld(longitudeMax, latitudeMin), LonLatToWorld(longitudeMax, latitudeMax), LonLatToWorld(longitudeMin, latitudeMax) };
+            box.minX = box.maxX = corners[0].x;
+            box.minY = box.maxY = corners[0].y;
+            for (const glm::dvec2& corner : corners) {
+                box.minX = std::min(box.minX, corner.x); box.maxX = std::max(box.maxX, corner.x);
+                box.minY = std::min(box.minY, corner.y); box.maxY = std::max(box.maxY, corner.y);
+            }
+            box.height = 0.0;
+            if (camera.GetFrustumState(box) == FrustumState::OUTSIDE) continue;
 
-        for (int32_t tileX = minTile.x; tileX <= maxTile.x; tileX++)
-        {
-            int32_t wrappedTileX = tileX;
-
-            if (wrappedTileX < 0)
-                wrappedTileX += maxTileIndex + 1;
-
-            if (wrappedTileX > maxTileIndex)
-                wrappedTileX -= maxTileIndex + 1;
-
-            TileKey key;
-            key.zoom = zoom;
-            key.x = wrappedTileX;
-            key.y = tileY;
-
-            m_visibleTiles.push_back(key);
-
-            if (m_tiles.find(key) == m_tiles.end())
-                BuildTile(key.zoom, key.x, key.y);
+            const glm::dvec3& eye = camera.transform.position;
+            double distanceX = std::max({ box.minX - eye.x, 0.0, eye.x - box.maxX });
+            double distanceY = std::max({ box.minY - eye.y, 0.0, eye.y - box.maxY });
+            double distance  = std::sqrt(distanceX * distanceX + distanceY * distanceY + eye.z * eye.z);
+            bool isSplit = key.zoom < kMaxZoom && distance < (box.maxX - box.minX) * kSplitRatio && m_visibleTiles.size() + next.size() + level.size() < kMaxVisibleTiles;
+            if (!isSplit) { m_visibleTiles.push_back(key); continue; }
+            for (int32_t child = 0; child < 4; child++) next.push_back({ key.zoom + 1, key.x * 2 + (child & 1), key.y * 2 + (child >> 1) });
         }
+        std::swap(level, next);
     }
+
+    // 아직 못 받은 타일 자리에는 이미 받은 상위 타일을 대신 그린다 (넓은 타일부터 그려 자세한 타일이 위에 오도록 정렬)
+    std::unordered_set<TileKey, TileKeyHash> drawTiles;
+    for (const TileKey& key : m_visibleTiles)
+        for (TileKey draw = key; draw.zoom >= kRootZoom; draw = { draw.zoom - 1, draw.x >> 1, draw.y >> 1 })
+            if (m_tiles.find(draw) != m_tiles.end()) { drawTiles.insert(draw); break; }
+    m_drawTiles.assign(drawTiles.begin(), drawTiles.end());
+    std::sort(m_drawTiles.begin(), m_drawTiles.end(), [](const TileKey& a, const TileKey& b) { return a.zoom < b.zoom; });
 
     {
         std::lock_guard<std::mutex> lock(m_downloadMutex);
-
         m_requiredTiles.clear();
-
-        for (const TileKey& key : m_visibleTiles)
-            m_requiredTiles.insert(key);
+        m_requiredTiles.insert(m_visibleTiles.begin(), m_visibleTiles.end());
     }
+    for (const TileKey& key : m_visibleTiles) BuildTile(key.zoom, key.x, key.y);
 
-    for (const TileKey& key : m_visibleTiles)
-    {
-        if (m_tiles.find(key) == m_tiles.end())
-            BuildTile(key.zoom, key.x, key.y);
+    RemoveOldTiles();
+}
+
+// 오래 안 쓴 타일부터 지워 메모리를 일정하게 유지
+void VWorldMapManager::RemoveOldTiles()
+{
+    m_updateCount++;
+    for (const TileKey& key : m_drawTiles) m_tiles[key].lastUsed = m_updateCount;
+    if (m_tiles.size() <= kMaxCachedTiles) return;
+
+    std::vector<std::pair<uint64_t, TileKey>> order;
+    for (const auto& [key, tile] : m_tiles) if (tile.lastUsed != m_updateCount) order.push_back({ tile.lastUsed, key });
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [lastUsed, key] : order) {
+        if (m_tiles.size() <= kMaxCachedTiles) break;
+        glDeleteTextures(1, &m_tiles[key].texture);
+        m_tiles.erase(key);
     }
-
-
-    OutputDebugStringA(("[VWORLD] Zoom = " + std::to_string(zoom) + ", Visible Tile Count = " + std::to_string(m_visibleTiles.size()) + "\n").c_str());
 }
 
 void VWorldMapManager::BuildTile(int32_t zoom, int32_t tileX, int32_t tileY)
@@ -269,6 +246,7 @@ bool VWorldMapManager::ProcessDownloadResults()
         tile.topLeft = LonLatToWorld(longitudeMin, latitudeMax);
 
         tile.texture = texture;
+        tile.lastUsed = m_updateCount;
 
         m_tiles[result.key] = std::move(tile);
 		isDownloaded = true;
@@ -278,7 +256,7 @@ bool VWorldMapManager::ProcessDownloadResults()
 
 void VWorldMapManager::Render(CameraManager& camera)
 {
-    if (m_visibleTiles.empty())
+    if (m_drawTiles.empty())
         return;
 
     glm::mat4 viewProjection = glm::mat4(camera.GetViewProjectionMatrix());
@@ -288,7 +266,7 @@ void VWorldMapManager::Render(CameraManager& camera)
 
     glBindVertexArray(m_vao);
 
-    for (const TileKey& key : m_visibleTiles) {
+    for (const TileKey& key : m_drawTiles) {
         auto tileIt = m_tiles.find(key);
         if (tileIt == m_tiles.end())
             continue;
@@ -311,12 +289,19 @@ void VWorldMapManager::Render(CameraManager& camera)
         glUniform1i(m_textureLocation, 0);
 
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+        PerfStats::Get().AddDraw(GL_TRIANGLES, 6);
     }
 
     glBindVertexArray(0);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+bool VWorldMapManager::IsIdle() const
+{
+    std::lock_guard<std::mutex> lock(m_downloadMutex);
+    return m_loadingTiles.empty() && m_downloadResults.empty();
 }
 
 void VWorldMapManager::Shutdown()
@@ -343,6 +328,7 @@ void VWorldMapManager::Shutdown()
 
     m_tiles.clear();
     m_visibleTiles.clear();
+    m_drawTiles.clear();
 
     if (m_ibo) { glDeleteBuffers(1, &m_ibo); m_ibo = 0; }
     if (m_vbo) { glDeleteBuffers(1, &m_vbo); m_vbo = 0; }
@@ -403,37 +389,6 @@ TileKey VWorldMapManager::LonLatToTile(double longitude, double latitude, int32_
     return key;
 }
 
-bool VWorldMapManager::GetGroundPoint(CameraManager& camera, double ndcX, double ndcY, glm::dvec2& worldPoint)
-{
-    glm::dmat4 inverseViewProjection = glm::inverse(camera.GetViewProjectionMatrix());
-
-    glm::dvec4 nearPoint = inverseViewProjection * glm::dvec4(ndcX, ndcY, -1.0, 1.0);
-    glm::dvec4 farPoint = inverseViewProjection * glm::dvec4(ndcX, ndcY, 1.0, 1.0);
-
-    if (nearPoint.w == 0.0 || farPoint.w == 0.0)
-        return false;
-
-    nearPoint /= nearPoint.w;
-    farPoint /= farPoint.w;
-
-    glm::dvec3 rayOrigin(nearPoint);
-    glm::dvec3 rayDirection = glm::dvec3(farPoint) - rayOrigin;
-
-    if (std::abs(rayDirection.z) < 1e-9)
-        return false;
-
-    double distance = -rayOrigin.z / rayDirection.z;
-
-    if (distance < 0.0)
-        return false;
-
-    glm::dvec3 hitPoint = rayOrigin + rayDirection * distance;
-
-    worldPoint.x = hitPoint.x;
-    worldPoint.y = hitPoint.y;
-
-    return true;
-}
 void VWorldMapManager::DownloadThread()
 {
     while (true)

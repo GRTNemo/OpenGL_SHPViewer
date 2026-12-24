@@ -108,6 +108,14 @@ void CameraManager::RotateThird(double deltaX, double deltaY, double deltaZ, glm
     UpdateMatrix();
 }
 
+// 위치와 바라보는 방향 직접 지정
+void CameraManager::SetPose(const glm::dvec3& position, double headingDeg, double tiltDeg)
+{
+    transform.position = position;
+    transform.rotation = glm::angleAxis(glm::radians(-headingDeg), glm::dvec3(0.0, 0.0, 1.0)) * glm::angleAxis(glm::radians(tiltDeg), glm::dvec3(1.0, 0.0, 0.0));
+    UpdateMatrix();
+}
+
 // 줌 인 / 줌 아웃
 void CameraManager::ZoomLocal(double factor)
 {
@@ -179,8 +187,9 @@ void CameraManager::ExtractFrustumPlanes()
 
 FrustumState CameraManager::GetFrustumState(const BoundingBox& box) const
 {
-    glm::dvec3 minP(box.minX, box.minY, 0.0f);
-    glm::dvec3 maxP(box.maxX, box.maxY, 0.0f);
+    // 건물 높이까지 포함한 상자로 검사 (바닥 기준이면 화면 아래쪽의 높은 건물이 사라짐)
+    glm::dvec3 minP(box.minX, box.minY, std::min(0.0, box.height));
+    glm::dvec3 maxP(box.maxX, box.maxY, std::max(0.0, box.height));
     bool allInside = true;
 
     for (int32_t i = 0; i < 6; ++i) {

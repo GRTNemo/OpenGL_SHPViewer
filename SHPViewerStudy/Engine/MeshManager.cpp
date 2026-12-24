@@ -13,16 +13,6 @@ bool MeshManager::InitRenderMesh()
 	UploadBuffer(m_polygonVAO, m_polygonVBO, nullptr);
 	glGenBuffers(1, &m_visibleIBO);
 
-	std::vector<uint8_t> imageData;
-
-	const std::wstring apiKey = L"154D5395-08E5-4375-A82F-10CCC9F63D52";
-	const std::wstring path = L"/req/wmts/1.0.0/" + apiKey + L"/Base/10/396/873.png";
-
-	if (VWorldDownloader::Download(L"api.vworld.kr", path, imageData))
-		OutputDebugStringA(("[VWORLD] Tile Download Success : " + std::to_string(imageData.size()) + " bytes\n").c_str());
-	else
-		OutputDebugStringA("[VWORLD] Tile Download Failed\n");
-
 	BuildMesh();
 	BuildFakeMeshes();
 

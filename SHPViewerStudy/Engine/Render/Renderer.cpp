@@ -7,6 +7,7 @@
 
 // Engine
 #include "Renderer.h"
+#include "PerfStats.h"
 #include "Layer.h"
 #include <glm/gtc/type_ptr.hpp>
 
@@ -201,5 +202,6 @@ void Renderer::DrawVisibleIndexed(const TIdContainer& ids, const std::vector<uin
 	glBindVertexArray(vao);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
 	glDrawElements(mode, (GLsizei)total, GL_UNSIGNED_INT, nullptr);
+	PerfStats::Get().AddDraw(mode, (int64_t)total);
 	glBindVertexArray(0);
 }

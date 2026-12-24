@@ -13,6 +13,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "TimeDebug.h"
+#include "AppConfig.h"
+#include "PerfStats.h"
+#include "Geo/GeoProjection.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -73,9 +76,13 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 	// shapefile 파싱
 	std::filesystem::path busanBuildingPath = std::filesystem::current_path() / "Resource" / "ShpFile" / "BusanBuilding" / "F_FAC_BUILDING_26_202606.shp";
+	auto startTime = std::chrono::steady_clock::now();
 	m_shpLoader.Parse(busanBuildingPath, m_layerManager);
+	PerfStats::Get().AddLoadTime("building SHP", startTime);
+	startTime = std::chrono::steady_clock::now();
 	std::filesystem::path busanContourPath  = std::filesystem::current_path() / "Resource" / "ShpFile" / "BusanContour"  / "N3L_F0010000_26.shp";
 	m_shpLoader.Parse(busanContourPath, m_layerManager);
+	PerfStats::Get().AddLoadTime("contour SHP", startTime);
 
 	// UI 패널 생성
 	CRect rect;
@@ -91,11 +98,14 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_hitPoint = glm::dvec3(m_layerManager.m_layers.back()->m_boundingBox.GetCenter(), 0.0); // 첫 피킹 전 기준 위치
 
 	// 렌더 초기화
+	startTime = std::chrono::steady_clock::now();
 	if (!m_layerManager.InitRenderer(m_hWnd, &m_uiState))                 return -1;
-	if (!m_layerManager.InitMap(L"154D5395-08E5-4375-A82F-10CCC9F63D52")) return -1;
+	if (!m_layerManager.InitMap(AppConfig::GetVWorldKey())) return -1;
+
+	PerfStats::Get().AddLoadTime("mesh + GPU upload", startTime);
 
 	m_panelLeft.m_pageControl.RefreshLayerList(m_layerManager);
-
+	StartInspect();
 
 	m_lastTime = std::chrono::steady_clock::now();
 	SetTimer(1, 8, nullptr); // 8ms마다 WM_TIMER -> OnTimer함수 호출
@@ -199,8 +209,15 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 		m_layerManager.CountObject(totalObjCount, renderObjCount, fakeObjCount);
 		m_panelLeft.UpdateInfo(fps, totalObjCount, renderObjCount, fakeObjCount, static_cast<int32_t>(m_camera.transform.position.z));
 		m_panelLeft.UpdatePickingInfo(m_hitPoint);
+
+		// 제목 표시줄에 그리기 비용 표시
+		const PerfStats& stats = PerfStats::Get();
+		CString title;
+		title.Format(_T("SHP Viewer  |  CPU %.1f ms  GPU %.1f ms  |  드로우 콜 %d  삼각형 %.2f백만  |  타일 메모리 %.0f MB"), stats.cpuMs, stats.gpuMs, stats.lastDrawCalls, stats.lastTriangles / 1.0e6, stats.tileMemoryBytes / 1048576.0);
+		if (CWnd* frame = GetParentFrame()) frame->SetWindowText(title);
 	}
 
+	m_inspect.Tick();
 	InputKey(deltaTime.count()); // 키보드 입력
 	Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
 	CView::OnTimer(nIDEvent);
@@ -613,6 +630,27 @@ void CSHPViewerStudyView::OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags)
 	}
 
 	CView::OnKeyUp(nChar, nRepCnt, nFlags);
+}
+
+// 검사 모드: 카메라 위치별 화면과 측정값 저장
+void CSHPViewerStudyView::StartInspect()
+{
+	InspectRunner::Hooks hooks;
+	hooks.setCamera = [this](const InspectRunner::Pose& pose) {
+		m_camera.SetPose(glm::dvec3(Geo::Tm5186().Forward({ pose.lon, pose.lat }), pose.height), pose.heading, pose.tilt);
+		m_layerManager.ReDraw();
+	};
+	hooks.isIdle  = [this] { return m_layerManager.IsMapIdle(); };
+	hooks.render  = [this] { m_layerManager.ReDraw(); m_layerManager.Render(m_camera, m_uiSize, m_hitPoint); };
+	hooks.command = [this](const std::string& name, const std::vector<std::string>& values) {
+		if (name != "set" || values.size() < 2) return;
+		bool isOn = values[1] == "1";
+		if (values[0] == "map")      m_uiState.isShowMap      = isOn;
+		if (values[0] == "building") m_uiState.isShowBuilding = isOn;
+		m_layerManager.ReDraw();
+	};
+	hooks.finish  = [] { AfxGetMainWnd()->PostMessage(WM_CLOSE); };
+	if (m_inspect.Start(GetCommandLineW(), hooks)) m_layerManager.m_beforeSwap = [this] { m_inspect.CaptureIfNeeded(); };
 }
 
 // 측정용

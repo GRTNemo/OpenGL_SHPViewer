@@ -5,6 +5,7 @@
 #include <variant>
 #include <unordered_map>
 #include "Map/VWorldMapManager.h"
+#include <functional>
 
 class LayerManager
 {
@@ -57,6 +58,8 @@ public:
 	VWorldMapManager m_mapManager;
 
 public:
+	std::function<void()> m_beforeSwap; // 화면 교체 직전에 호출 (검사 모드 화면 저장)
+
 	LayerManager() = default;
 	~LayerManager() { Shutdown(); }
 
@@ -76,6 +79,7 @@ public:
 	void DrawCameraFrustum(CameraManager& camera);         // 카메라 절두체 시각화
 	void DrawDebugRect(const glm::dvec3& center, float size); // 피킹 지점 사각형 표시
 
+	bool IsMapIdle() const { return !m_uiState->isShowMap || m_mapManager.IsIdle(); } // 지도 내려받기가 끝났는지
 	void ReDraw() { m_needRedraw = true; } // 화면 상태가 바뀔 시 그리기 실행
 	void SetDrawFrustum(bool isDrawed) { m_drawedFrustum = isDrawed; } // 프러스텀 그리기 토글
 	void ReOrderLayer(std::vector<LayerItemData>& items);

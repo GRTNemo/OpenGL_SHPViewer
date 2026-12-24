@@ -9,6 +9,7 @@
 
 #include "SHPViewerStudyDoc.h"
 #include "SHPViewerStudyView.h"
+#include "AppConfig.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -67,6 +68,7 @@ BOOL CSHPViewerStudyApp::InitInstance()
 	InitCommonControlsEx(&InitCtrls);
 
 	CWinApp::InitInstance();
+	AppConfig::FindResourceRoot(); // 어느 위치에서 실행해도 Resource 폴더를 찾도록
 
 
 	// OLE 라이브러리를 초기화합니다.
@@ -115,7 +117,11 @@ BOOL CSHPViewerStudyApp::InitInstance()
 		return FALSE;
 
 	// 창 하나만 초기화되었으므로 이를 표시하고 업데이트합니다.
-	m_pMainWnd->ShowWindow(SW_SHOW);
+	if (InspectRunner::HasFlag(GetCommandLineW())) { // 검사 모드는 작업 중인 창을 가리지 않게 맨 뒤에 고정 크기로 표시
+		m_pMainWnd->SetWindowPos(&CWnd::wndBottom, 0, 0, 1920, 1080, SWP_NOACTIVATE);
+		m_pMainWnd->ShowWindow(SW_SHOWNOACTIVATE);
+	}
+	else m_pMainWnd->ShowWindow(SW_SHOW);
 	m_pMainWnd->UpdateWindow();
 	return TRUE;
 }

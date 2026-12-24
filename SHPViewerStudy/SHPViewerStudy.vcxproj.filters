@@ -32,6 +32,10 @@
     <Filter Include="Engine\Map">
       <UniqueIdentifier>{3c469b36-2e0b-46ab-bfab-a7625e604fd3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Geo">
+    </Filter>
+    <Filter Include="Engine\Inspect">
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="App\SHPViewerStudy.rc">
@@ -76,6 +80,18 @@
     </Image>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Engine\Inspect\InspectRunner.h">
+      <Filter>Engine\Inspect</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Geo\GeoProjection.h">
+      <Filter>Engine\Geo</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\PerfStats.h">
+      <Filter>Engine</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\AppConfig.h">
+      <Filter>Engine</Filter>
+    </ClInclude>
     <ClInclude Include="Engine\Render\Renderer.h">
       <Filter>Engine\Render</Filter>
     </ClInclude>
@@ -207,6 +223,15 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Engine\Inspect\InspectRunner.cpp">
+      <Filter>Engine\Inspect</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\PerfStats.cpp">
+      <Filter>Engine</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\AppConfig.cpp">
+      <Filter>Engine</Filter>
+    </ClCompile>
     <ClCompile Include="Engine\Render\Renderer.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>

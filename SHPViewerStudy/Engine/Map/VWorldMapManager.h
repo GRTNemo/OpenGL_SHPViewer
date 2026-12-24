@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <cstdint>
 #include <string>
 #include <condition_variable>
@@ -52,6 +52,7 @@ struct TileKeyHash
 struct VWorldTile
 {
     GLuint texture = 0;
+    uint64_t lastUsed = 0; // 마지막으로 그린 시점
 
     glm::dvec2 bottomLeft;
     glm::dvec2 bottomRight;
@@ -78,6 +79,8 @@ public:
     void Update(CameraManager& camera, LayerManager& layerManager);
     void Render(CameraManager& camera);
     void Shutdown();
+    bool IsIdle() const;            // 내려받는 중인 타일이 없는지
+    int64_t GetMemoryBytes() const { return static_cast<int64_t>(m_tiles.size()) * 256 * 256 * 4; }
 
 private:
     bool InitBuffer();
@@ -92,7 +95,7 @@ private:
     void TileBounds(int32_t zoom, int32_t tileX, int32_t tileY, double& longitudeMin, double& latitudeMin, double& longitudeMax, double& latitudeMax);
     TileKey LonLatToTile(double longitude, double latitude, int32_t zoom);
 
-    bool GetGroundPoint(CameraManager& camera, double ndcX, double ndcY, glm::dvec2& worldPoint);
+    void RemoveOldTiles();
     void DownloadThread();
 
 private:
@@ -107,13 +110,16 @@ private:
     GLuint m_ibo = 0;
 
     std::unordered_map<TileKey, VWorldTile, TileKeyHash> m_tiles;
-    std::vector<TileKey> m_visibleTiles;
+    std::vector<TileKey> m_visibleTiles; // 화면에 필요한 타일
+    std::vector<TileKey> m_drawTiles;    // 실제로 그릴 타일 (못 받은 자리는 상위 타일)
+    uint64_t m_updateCount = 0;
+    static constexpr size_t kMaxCachedTiles = 600; // 약 150MB
 
     CoordinateTransformer m_coordinateTransformer;
 
 
     std::vector<std::thread> m_downloadThreads;
-    std::mutex m_downloadMutex;
+    mutable std::mutex m_downloadMutex;
     std::condition_variable m_downloadCondition;
     std::queue<VWorldDownloadRequest> m_downloadRequests;
     std::queue<VWorldDownloadResult> m_downloadResults;

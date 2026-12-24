@@ -57,6 +57,7 @@ public:
     void RotateWorld(double deltaX, double deltaY, double deltaZ); // 월드 회전
     void RotateFirst(double deltaX, double deltaY, double deltaZ); // 월드 회전
 	void RotateThird(double deltaX, double deltaY, double deltaZ, glm::dvec3& point); // 3인칭 회전
+	void SetPose(const glm::dvec3& position, double headingDeg, double tiltDeg); // 위치·방위각·숙임각 직접 지정 (숙임각 0: 바로 아래, 90: 수평)
 	void ZoomLocal(double factor); // 로컬 줌인/줌아웃
 	void ZoomWorld(double factor); // 월드 줌인/줌아웃
 	void ZoomThird(double factor, glm::dvec3& point); // 3인칭 줌인/줌아웃

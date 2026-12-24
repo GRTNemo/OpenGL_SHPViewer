@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -116,11 +116,9 @@
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
-    <PreBuildEvent>
-      <Command>copy /Y "$(ProjectDir)Resource\lib\libEGL.dll" "$(OutDir)."
-copy /Y "$(ProjectDir)Resource\lib\libGLESv2.dll" "$(OutDir)."
-copy /Y "$(ProjectDir)Resource\lib\z.dll" "$(OutDir)."</Command>
-    </PreBuildEvent>
+    <PostBuildEvent>
+      <Command>xcopy /Y /D /Q Resource\lib\*.dll "$(OutDir)."</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -200,11 +198,9 @@ copy /Y "$(ProjectDir)Resource\lib\z.dll" "$(OutDir)."</Command>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
-    <PreBuildEvent>
-      <Command>copy /Y "$(ProjectDir)Resource\lib\libEGL.dll" "$(OutDir)."
-copy /Y "$(ProjectDir)Resource\lib\libGLESv2.dll" "$(OutDir)."
-copy /Y "$(ProjectDir)Resource\lib\z.dll" "$(OutDir)."</Command>
-    </PreBuildEvent>
+    <PostBuildEvent>
+      <Command>xcopy /Y /D /Q Resource\lib\*.dll "$(OutDir)."</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ResourceCompile Include="App\SHPViewerStudy.rc" />
@@ -225,6 +221,10 @@ copy /Y "$(ProjectDir)Resource\lib\z.dll" "$(OutDir)."</Command>
     <Image Include="res\Toolbar.bmp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Engine\Inspect\InspectRunner.h" />
+    <ClInclude Include="Engine\Geo\GeoProjection.h" />
+    <ClInclude Include="Engine\PerfStats.h" />
+    <ClInclude Include="Engine\AppConfig.h" />
     <ClInclude Include="App\framework.h" />
     <ClInclude Include="App\MainFrm.h" />
     <ClInclude Include="App\pch.h" />
@@ -270,6 +270,9 @@ copy /Y "$(ProjectDir)Resource\lib\z.dll" "$(OutDir)."</Command>
     <ClInclude Include="Engine\VertexBuffer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Engine\Inspect\InspectRunner.cpp" />
+    <ClCompile Include="Engine\PerfStats.cpp" />
+    <ClCompile Include="Engine\AppConfig.cpp" />
     <ClCompile Include="App\MainFrm.cpp" />
     <ClCompile Include="App\pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>

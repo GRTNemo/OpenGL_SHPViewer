@@ -9,6 +9,7 @@
 #include "Parser/SHPLoader.h"
 #include "CameraManager.h"
 #include "EditObject.h"
+#include "Inspect/InspectRunner.h"
 
 
 // 키보드 버튼 눌림 상태 관리
@@ -38,6 +39,7 @@ private:
 	LayerManager	 m_layerManager; // 레이어 클래스
 	SHPLoader        m_shpLoader;    // shp로더 클래스
 	CameraManager    m_camera;       // 카메라 클래스
+	InspectRunner    m_inspect;      // 검사 모드 (명령줄 /inspect)
 
 	// 업데이트 주기 조절
 	std::chrono::steady_clock::time_point m_lastTime; // 측정 시간
@@ -109,6 +111,8 @@ public:
 	bool SelectEditObject(CPoint clientPos);       // 편집할 객체 선택
 	bool FinishEdit(bool canCancel);               // 진행 중인 편집 저장/버리기
 	bool ConfirmDeleteObject();                    // 객체 삭제 확인
+
+	void StartInspect(); // 명령줄에 /inspect가 있으면 검사 모드 시작
 
 	// 테스트용
 	void TestTimeAboutAltitude(double altitude);   // 카메라 자동 이동 (동일 환경에서 디버그 데이터 수집)

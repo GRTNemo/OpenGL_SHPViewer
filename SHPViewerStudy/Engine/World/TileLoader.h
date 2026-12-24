@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "World/TileFormat.h"
@@ -100,12 +101,41 @@ namespace World
 		std::vector<uint32_t> indices;
 		float minHeight = 0.0f, maxHeight = 0.0f;
 	};
-	struct ImageData { int32_t width = 0, height = 0; std::vector<uint8_t> pixels; };
+	struct ImageData { int32_t width = 0, height = 0; std::vector<uint8_t> pixels; }; // width가 0이면 서버에 없는 그림 (다시 받지 않음)
 
-	std::function<std::unique_ptr<TerrainData>(const TileKey&)>  MakeTerrainLoader(const std::string& utf8Path);
+	std::function<std::unique_ptr<TerrainData>(const TileKey&)>  MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath);
 	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path);
-	enum class MapStyle { Base, Satellite };
-	std::function<std::unique_ptr<ImageData>(const TileKey&)>    MakeVWorldLoader(const std::wstring& apiKey, MapStyle style);
+	enum class MapStyle { Base, Satellite, World }; // TileKey.layer에 넣는 그림 종류. World는 world.tiles의 Blue Marble
+	class Downloads // 받는 중인 요청들. 프로그램을 끝낼 때 응답을 기다리지 않고 끊는다
+	{
+	public:
+		bool Add(void* request)    { std::lock_guard<std::mutex> lock(m_mutex); if (!m_isStopped) m_requests.insert(request); return !m_isStopped; }
+		bool Remove(void* request) { std::lock_guard<std::mutex> lock(m_mutex); return m_requests.erase(request) > 0; } // false면 이미 닫혔음
+		void Cancel();
+	private:
+		std::mutex m_mutex;
+		std::unordered_set<void*> m_requests;
+		bool m_isStopped = false;
+	};
+	std::function<std::unique_ptr<ImageData>(const TileKey&)>    MakeImageLoader(const std::wstring& apiKey, const std::string& utf8WorldPath, std::shared_ptr<Downloads> downloads);
+	bool IsVWorldArea(const TileKey& key); // 브이월드가 그림을 주는 범위
+	bool HasTiles(const std::string& utf8Path); // 타일 파일로 쓸 수 있는지
+	bool ReadBlob(const std::string& utf8Path, TileLayer layer, const TileKey& key, std::vector<uint8_t>& bytes);
+	std::unique_ptr<ImageData> DecodeImage(const std::vector<uint8_t>& bytes);
+
+	bool IsSeaTile(const TileKey& missing, bool hasWorldFile); // 파일에 없는 지형 타일이 바다인지. false면 자료가 끝난 곳이라 상위 타일을 사용
+
+	// 땅 높이를 화면과 상관없이 가장 자세한 타일로 계산. 화면에 아직 안 읽힌 곳도 정확하다
+	class HeightReader
+	{
+	public:
+		void Initialize(const std::string& utf8Path, const std::string& utf8WorldPath);
+		float Height(double lon, double lat);
+	private:
+		std::function<std::unique_ptr<TerrainData>(const TileKey&)> m_load;
+		std::unordered_map<int64_t, std::unique_ptr<TerrainData>> m_tiles; // 최근에 읽은 타일
+		bool m_hasWorldFile = false;
+	};
 
 	float InterpolateHeight(const TerrainTile& tile, double u, double v); // 타일 안 위치(0~1)의 높이. 화면의 삼각형과 같은 방식
 	void  BuildBuildingMesh(BuildingData& data, double tileMeters);       // 외곽선 -> 벽과 지붕 정점

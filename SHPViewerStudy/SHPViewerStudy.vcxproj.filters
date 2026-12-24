@@ -40,6 +40,8 @@
     </Filter>
     <Filter Include="Resource\Shader\World">
     </Filter>
+    <Filter Include="Content">
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="App\SHPViewerStudy.rc">
@@ -47,6 +49,24 @@
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resource\Shader\World\label.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\label.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\line.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\object.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\object.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\pole.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
     <None Include="Resource\Shader\World\select.frag">
       <Filter>Resource\Shader\World</Filter>
     </None>
@@ -120,6 +140,18 @@
     </Image>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="App\UI\CContentPage.h">
+      <Filter>App\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\Physics.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\Content.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\Objects.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
     <ClInclude Include="App\UI\CWorldPage.h">
       <Filter>App\UI</Filter>
     </ClInclude>
@@ -290,6 +322,24 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="App\UI\CContentPage.cpp">
+      <Filter>App\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\RollingBall.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\WhichWay.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\Physics.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\ContentHost.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\Objects.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
     <ClCompile Include="App\UI\CWorldPage.cpp">
       <Filter>App\UI</Filter>
     </ClCompile>

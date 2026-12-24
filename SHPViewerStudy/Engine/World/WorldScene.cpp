@@ -11,7 +11,7 @@ namespace World
 	namespace
 	{
 		constexpr int32_t kShadowSize       = 2048;
-		constexpr int32_t kImageMinZoom     = 6, kImageMaxZoom = 19; // 브이월드가 제공하는 줌
+		constexpr int32_t kImageMaxZoom     = 19;                    // 가장 자세한 지도 그림
 		constexpr double  kUploadBudgetMs   = 4.0;                   // 한 프레임에 GPU로 올리는 데 쓰는 시간
 		constexpr int64_t kImageBudget      = 320ll << 20, kBuildingBudget = 512ll << 20;
 		constexpr size_t  kTerrainBudget    = 1500;                  // 장
@@ -25,11 +25,19 @@ namespace World
 		double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 	}
 
-	bool WorldScene::Initialize(const std::wstring& tileFile, const std::wstring& apiKey)
+	bool WorldScene::Initialize(const std::wstring& tileFile, const std::wstring& worldFile, const std::wstring& apiKey)
 	{
-		if (!std::filesystem::exists(tileFile)) return false;
-		std::u8string utf8 = std::filesystem::path(tileFile).u8string();
-		m_tileFile.assign(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+		auto check = [](const std::wstring& path) { // 쓸 수 있는 타일 파일이면 UTF-8 경로, 아니면 빈 글자
+			if (path.empty() || !std::filesystem::exists(path)) return std::string();
+			std::u8string utf8 = std::filesystem::path(path).u8string();
+			std::string text(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+			if (HasTiles(text)) return text;
+			Log("타일 파일을 읽을 수 없음: " + text);
+			return std::string();
+		};
+		m_tileFile = check(tileFile);
+		if (m_tileFile.empty()) return false;
+		m_worldFile = check(worldFile);
 		m_apiKey = apiKey;
 
 		if (HasExtension("GL_EXT_clip_control")) s_clipControl = reinterpret_cast<ClipControl>(eglGetProcAddress("glClipControlEXT"));
@@ -38,7 +46,7 @@ namespace World
 
 		bool isOk = m_terrainProgram.Create("terrain.vert", "terrain.frag") && m_buildingProgram.Create("building.vert", "building.frag")
 			&& m_terrainShadow.Create("terrain.vert", "empty.frag", "#define SHADOW\n") && m_buildingShadow.Create("building.vert", "empty.frag", "#define SHADOW\n")
-			&& m_skyProgram.Create("sky.vert", "sky.frag") && m_selectProgram.Create("select.vert", "select.frag");
+			&& m_skyProgram.Create("sky.vert", "sky.frag") && m_selectProgram.Create("select.vert", "select.frag") && m_poleProgram.Create("pole.vert", "terrain.frag") && m_objects.Create();
 		if (!isOk) return false;
 
 		glGenBuffers(1, &m_uniformBuffer);
@@ -71,10 +79,13 @@ namespace World
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
 		glGenFramebuffers(1, &m_shadowTarget);
 
+		m_heights.Initialize(m_tileFile, m_worldFile);
 		CreateGrids();
-		m_terrainQueue.Start(3, [this] { return MakeTerrainLoader(m_tileFile); });
+		CreatePoles();
+		m_downloads = std::make_shared<Downloads>();
+		m_terrainQueue.Start(3, [this] { return MakeTerrainLoader(m_tileFile, m_worldFile); });
 		m_buildingQueue.Start(3, [this] { return MakeBuildingLoader(m_tileFile); });
-		m_imageQueue.Start(8, [this] { return MakeVWorldLoader(m_apiKey, m_settings.mapStyle); });
+		m_imageQueue.Start(8, [this] { return MakeImageLoader(m_apiKey, m_worldFile, m_downloads); });
 		m_isReady = true;
 		return true;
 	}
@@ -83,36 +94,35 @@ namespace World
 	{
 		if (!m_isReady) return;
 		m_isReady = false;
+		m_downloads->Cancel(); // 응답을 기다리느라 창이 늦게 닫히지 않게 함
 		m_terrainQueue.Stop(); m_buildingQueue.Stop(); m_imageQueue.Stop();
 		for (auto& [id, entry] : m_terrain)   { glDeleteTextures(1, &entry.heights); glDeleteTextures(1, &entry.normals); }
 		for (auto& [id, entry] : m_buildings) { glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); }
 		for (auto& [id, entry] : m_images)    glDeleteTextures(1, &entry.texture);
 		m_terrain.clear(); m_buildings.clear(); m_images.clear(); m_patches.clear();
 		for (Grid& grid : m_grids) { glDeleteVertexArrays(1, &grid.vao); glDeleteBuffers(1, &grid.vertexBuffer); glDeleteBuffers(1, &grid.indexBuffer); }
+		m_objects.Destroy();
+		for (Pole& pole : m_poles) { glDeleteVertexArrays(1, &pole.vao); glDeleteBuffers(2, pole.buffers); glDeleteTextures(1, &pole.texture); pole = Pole(); }
 		const GLuint textures[] = { m_whiteTexture, m_seaHeights, m_seaNormals, m_resolveColor, m_shadowMap };
 		const GLuint targets[]  = { m_sceneTarget, m_resolveTarget, m_shadowTarget };
 		const GLuint renderbuffers[] = { m_sceneColor, m_sceneDepth };
 		const GLuint buffers[] = { m_uniformBuffer, m_selectBuffer };
 		const GLuint vaos[] = { m_emptyVao, m_selectVao };
 		glDeleteTextures(5, textures); glDeleteFramebuffers(3, targets); glDeleteRenderbuffers(2, renderbuffers); glDeleteBuffers(2, buffers); glDeleteVertexArrays(2, vaos);
-		for (Program* program : { &m_terrainProgram, &m_buildingProgram, &m_terrainShadow, &m_buildingShadow, &m_skyProgram, &m_selectProgram }) program->Destroy();
+		for (Program* program : { &m_terrainProgram, &m_buildingProgram, &m_terrainShadow, &m_buildingShadow, &m_skyProgram, &m_selectProgram, &m_poleProgram }) program->Destroy();
 	}
 
 	void WorldScene::ApplySettings()
 	{
-		static MapStyle loadedStyle = MapStyle::Base;
 		if (m_frame.isGlobe != m_settings.isGlobe) {
 			m_frame.isGlobe = m_settings.isGlobe;
 			m_patches.clear();
 			m_visibleBuildings.clear(); m_visibleTerrain.clear();
+			if (!m_frame.isGlobe && (m_camera.lon < 113.0 || m_camera.lon > 145.0 || m_camera.lat < 23.0 || m_camera.lat > 48.0)) { // 평면 지도는 한국 둘레만 있으므로 밖이면 한국으로
+				m_camera.lon = 127.8; m_camera.lat = 36.0; m_camera.height = 900000.0; m_camera.heading = m_camera.tilt = 0.0;
+			}
+			if (!m_frame.isGlobe) m_camera.height = (std::min)(m_camera.height, 2.0e6);
 			m_camera.Update(m_frame);
-		}
-		if (loadedStyle != m_settings.mapStyle) { // 지도 종류가 바뀌면 받아 둔 그림을 버리고 다시 받음
-			loadedStyle = m_settings.mapStyle;
-			m_imageQueue.Stop();
-			for (auto& [id, entry] : m_images) glDeleteTextures(1, &entry.texture);
-			m_images.clear(); m_imageBytes = 0;
-			m_imageQueue.Start(8, [this] { return MakeVWorldLoader(m_apiKey, m_settings.mapStyle); });
 		}
 		Redraw();
 	}
@@ -213,7 +223,8 @@ namespace World
 			ImageEntry& entry = m_images[key.Id()];
 			entry.used = m_frameNumber;
 			m_needsRedraw = true;
-			if (!image) { entry.failedAt = Now(); continue; }
+			if (!image) { entry.failedAt = Now(); if (m_retryAt < 0.0) m_retryAt = Now() + 61.0; continue; }
+			if (image->width <= 0) continue; // 서버에 없는 그림
 			static const float anisotropy = [] { GLfloat value = 1.0f; if (HasExtension("GL_EXT_texture_filter_anisotropic")) glGetFloatv(0x84FF, &value); return (std::min)(value, 8.0f); }();
 			int32_t levels = 1; while (((std::max)(image->width, image->height) >> levels) > 0) levels++;
 			glGenTextures(1, &entry.texture);
@@ -255,10 +266,12 @@ namespace World
 
 	const WorldScene::TerrainEntry* WorldScene::FindTerrain(const TileKey& key, TileKey& found) const
 	{
-		for (found = key; found.z >= kTerrainMinZoom; found = found.Parent()) {
+		for (found = key; found.z >= (m_worldFile.empty() ? kTerrainMinZoom : 0); found = found.Parent()) {
 			if (found.z > kTerrainMaxZoom) continue;
 			auto entry = m_terrain.find(found.Id());
-			if (entry != m_terrain.end()) return entry->second.data ? &entry->second : nullptr;
+			if (entry == m_terrain.end()) continue;
+			if (entry->second.data) return &entry->second;
+			if (IsSeaTile(found, !m_worldFile.empty())) return nullptr;
 		}
 		return nullptr;
 	}
@@ -285,9 +298,10 @@ namespace World
 		return box;
 	}
 
-	bool WorldScene::NodeBounds(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume, float& distance) const
+	bool WorldScene::NodeBounds(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume, float& distance, float widen) const
 	{
 		Box box = MakeBox(patch, minHeight, maxHeight);
+		box.half.x *= widen; box.half.y *= widen;
 		glm::vec3 outside(0.0f);
 		for (int i = 0; i < 3; i++) outside[i] = (std::max)(std::abs(glm::dot(box.center, box.axis[i])) - box.half[i], 0.0f);
 		distance = glm::length(outside);
@@ -298,18 +312,23 @@ namespace World
 			if (glm::dot(n, box.center) + volume.planes[i].w + reach < 0.0f) return false;
 		}
 		if (m_frame.isGlobe) { // 지평선 너머: 타원체를 구로 바꾼 공간에서 지구에 가려지는지 확인
-			const glm::dvec3 scale(1.0 / Geo::kSemiMajor, 1.0 / Geo::kSemiMajor, 1.0 / (Geo::kSemiMajor * (1.0 - Geo::kFlattening)));
-			glm::dvec3 eye = m_camera.eye * scale;
-			double horizon = glm::dot(eye, eye) - 1.0;
-			bool isHidden = horizon > 0.0;
-			for (int i = 0; i < 9 && isHidden; i++) {
-				glm::dvec3 to = (patch.origin + glm::dvec3(patch.points[i] + patch.ups[i] * (maxHeight + 100.0f))) * scale - eye;
-				double along = -glm::dot(to, eye);
-				isHidden = along > horizon && along * along > horizon * glm::dot(to, to);
-			}
+			// 기준점 9개만 보면 넓은 타일 한가운데 있을 때 놓치므로 타일 안에서 카메라와 가장 가까운 지점을 먼저 확인
+			glm::dvec2 northWest = Geo::TileToLonLat({ key.x * 1.0, key.y * 1.0 }, key.z), southEast = Geo::TileToLonLat({ key.x + 1.0, key.y + 1.0 }, key.z);
+			double middle = (northWest.x + southEast.x) * 0.5, half = (southEast.x - northWest.x) * 0.5;
+			glm::dvec3 closest(middle + std::clamp(std::remainder(m_camera.lon - middle, 360.0), -half, half), std::clamp(m_camera.lat, southEast.y, northWest.y), maxHeight + 100.0);
+			bool isHidden = IsBeyondHorizon(m_frame.ToWorld(closest));
+			for (int i = 0; i < 9 && isHidden; i++) isHidden = IsBeyondHorizon(patch.origin + glm::dvec3(patch.points[i] + patch.ups[i] * (maxHeight + 100.0f)));
 			if (isHidden) return false;
 		}
 		return true;
+	}
+
+	bool WorldScene::IsBeyondHorizon(const glm::dvec3& world) const
+	{
+		const glm::dvec3 scale(1.0 / Geo::kSemiMajor, 1.0 / Geo::kSemiMajor, 1.0 / (Geo::kSemiMajor * (1.0 - Geo::kFlattening)));
+		glm::dvec3 eye = m_camera.eye * scale, to = world * scale - eye;
+		double horizon = glm::dot(eye, eye) - 1.0, along = -glm::dot(to, eye);
+		return horizon > 0.0 && along > horizon && along * along > horizon * glm::dot(to, to);
 	}
 
 	std::vector<TileKey> WorldScene::RootTiles() const
@@ -327,8 +346,19 @@ namespace World
 		std::vector<TileKey> stack = RootTiles();
 		const float splitRatio = static_cast<float>(m_pixelsPerRadian / 256.0 / 1.5 * m_settings.detail);
 		const double now = Now();
+		if (isRequesting) m_retryAt = -1.0;
+		auto requestImage = [&](const TileKey& key, float priority) {
+			auto entry = m_images.find(key.Id());
+			if (entry == m_images.end()) { m_imageRequests.push_back({ key, priority }); return; }
+			entry->second.used = m_frameNumber;
+			if (entry->second.failedAt < 0.0) return;
+			if (now - entry->second.failedAt > 60.0) { m_images.erase(entry); m_imageRequests.push_back({ key, priority + 10.0f }); }
+			else if (m_retryAt < 0.0 || entry->second.failedAt + 61.0 < m_retryAt) m_retryAt = entry->second.failedAt + 61.0;
+		};
+		const int32_t terrainMin = m_worldFile.empty() ? kTerrainMinZoom : 0, styleMin = StyleMinZoom();
 		while (!stack.empty()) {
 			TileKey key = stack.back(); stack.pop_back();
+			if (!m_settings.IsInArea(key)) continue;
 			const TilePatch& patch = Patch(key);
 			TileKey found;
 			const TerrainEntry* terrain = FindTerrain(key, found);
@@ -337,18 +367,20 @@ namespace World
 			if (!NodeBounds(key, patch, low, high, volume, distance)) continue;
 			if (isRequesting) {
 				float priority = distance / static_cast<float>(patch.meters);
-				if (key.z >= kTerrainMinZoom && key.z <= kTerrainMaxZoom) {
+				if (key.z >= terrainMin && key.z <= kTerrainMaxZoom) {
 					auto entry = m_terrain.find(key.Id());
 					if (entry != m_terrain.end()) entry->second.used = m_frameNumber;
 					else m_terrainRequests.push_back({ key, priority });
 				}
-				if (m_settings.isShowMap && key.z >= kImageMinZoom && key.z <= kImageMaxZoom) {
-					auto entry = m_images.find(key.Id());
-					if (entry == m_images.end()) m_imageRequests.push_back({ key, priority });
-					else { entry->second.used = m_frameNumber; if (entry->second.failedAt >= 0.0 && now - entry->second.failedAt > 60.0) { m_images.erase(entry); m_imageRequests.push_back({ key, priority + 10.0f }); } }
+				if (m_settings.isShowMap) {
+					TileKey image = key;
+					image.layer = static_cast<int32_t>(MapStyle::World);
+					if (!m_worldFile.empty() && key.z <= kWorldImageMaxZoom) requestImage(image, priority);
+					image.layer = static_cast<int32_t>(m_settings.mapStyle);
+					if (key.z >= styleMin && IsVWorldArea(key)) requestImage(image, priority);
 				}
 			}
-			bool isSplit = key.z < kImageMaxZoom && distance < patch.meters * splitRatio;
+			bool isSplit = key.z < (std::min)(kImageMaxZoom, m_settings.maxZoom) && (distance < patch.meters * splitRatio || (m_frame.isGlobe && key.z < 4)); // 지구에서 넓은 타일은 2차식으로 둥근 모양을 나타낼 수 없음
 			if (isSplit) for (int32_t i = 0; i < 4; i++) stack.push_back(key.Child(i));
 			else nodes.push_back({ key, &patch, distance });
 		}
@@ -357,13 +389,14 @@ namespace World
 
 	bool WorldScene::CollectBuilding(const TileKey& key, const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting)
 	{
+		if (!m_settings.IsInArea(key)) return true;
 		auto found = m_buildings.find(key.Id());
 		const BuildingData* data = found != m_buildings.end() ? found->second.data.get() : nullptr;
 		const TilePatch& patch = Patch(key);
 		float distance;
-		if (!NodeBounds(key, patch, data && key.z == kBuildingMaxZoom ? data->minHeight : -50.0f, data && key.z == kBuildingMaxZoom ? data->maxHeight : 1500.0f, volume, distance)) return true;
+		if (!NodeBounds(key, patch, data && key.z == kBuildingMaxZoom ? data->minHeight : -50.0f, data && key.z == kBuildingMaxZoom ? data->maxHeight : 1500.0f, volume, distance, data ? (std::max)(data->tile.header.range * 2.0f, 1.0f) : 1.2f)) return true;
 		const float range = static_cast<float>(m_settings.detail);
-		if (distance > kBuildingRange[key.z - kBuildingMinZoom] * range) return true;
+		if (key.z == kBuildingMinZoom && distance > kBuildingRange[key.z - kBuildingMinZoom] * range) return true;
 
 		if (key.z < kBuildingMaxZoom && distance < kBuildingRange[key.z + 1 - kBuildingMinZoom] * range) {
 			size_t mark = nodes.size();
@@ -391,7 +424,11 @@ namespace World
 		double meters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(m_camera.lat * Geo::kDegToRad) / std::ldexp(1.0, kBuildingMinZoom);
 		int32_t reach = static_cast<int32_t>(std::ceil(kBuildingRange[0] * m_settings.detail / meters));
 		for (int32_t y = -reach; y <= reach; y++) for (int32_t x = -reach; x <= reach; x++)
-			CollectBuilding({ kBuildingMinZoom, static_cast<int32_t>(center.x) + x, static_cast<int32_t>(center.y) + y }, volume, nodes, isRequesting);
+		{
+			TileKey key{ kBuildingMinZoom, static_cast<int32_t>(center.x) + x, static_cast<int32_t>(center.y) + y };
+			glm::dvec2 place = Geo::TileToLonLat({ key.x + 0.5, key.y + 0.5 }, key.z);
+			if (place.x > 124.0 && place.x < 132.5 && place.y > 32.5 && place.y < 39.0) CollectBuilding(key, volume, nodes, isRequesting); // 건물 자료는 우리나라만 있음
+		}
 		std::sort(nodes.begin(), nodes.end(), [](const DrawNode& a, const DrawNode& b) { return a.distance < b.distance; });
 	}
 #pragma endregion
@@ -415,13 +452,16 @@ namespace World
 		auto smooth = [](float a, float b, float x) { float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
 		float day = smooth(-0.12f, 0.12f, altitude), high = smooth(0.0f, 0.45f, altitude), strength = smooth(-0.02f, 0.10f, altitude);
 
+		// 우주에서는 카메라 아래가 밤이어도 해가 비치는 쪽이 보여야 하므로, 밝기를 낮 기준으로 두고 셰이더가 지점마다 밤을 계산
+		const float space = m_frame.isGlobe ? smooth(100000.0f, 1500000.0f, static_cast<float>(m_camera.height)) : 0.0f;
+		day = glm::mix(day, 1.0f, space); high = glm::mix(high, 1.0f, space); strength = glm::mix(strength, 1.0f, space);
 		m_uniforms.sunDirection = glm::vec4(sun, day);
-		m_uniforms.sunColor     = glm::vec4(glm::mix(glm::vec3(1.0f, 0.55f, 0.28f), glm::vec3(0.86f, 0.82f, 0.74f), high) * strength, 0.0f);
+		m_uniforms.sunColor     = glm::vec4(glm::mix(glm::vec3(1.0f, 0.55f, 0.28f), glm::vec3(0.86f, 0.82f, 0.74f), high) * strength, space);
 		m_uniforms.skyLight     = glm::vec4(glm::mix(glm::vec3(0.17f, 0.21f, 0.33f), glm::mix(glm::vec3(0.36f, 0.37f, 0.45f), glm::vec3(0.38f, 0.43f, 0.51f), high), day), 0.0f);
 		m_uniforms.groundLight  = glm::vec4(glm::mix(glm::vec3(0.05f, 0.06f, 0.09f), glm::vec3(0.40f, 0.39f, 0.37f), day), 0.0f);
 		glm::vec3 fog    = glm::mix(glm::vec3(0.05f, 0.07f, 0.12f), glm::mix(glm::vec3(0.86f, 0.62f, 0.46f), glm::vec3(0.76f, 0.84f, 0.92f), high), day);
 		glm::vec3 zenith = glm::mix(glm::vec3(0.01f, 0.02f, 0.05f), glm::mix(glm::vec3(0.25f, 0.33f, 0.52f), glm::vec3(0.25f, 0.47f, 0.80f), high), day);
-		double horizon = 3570.0 * std::sqrt((std::max)(m_camera.height, 1.0));
+		double horizon = 3570.0 * std::sqrt((std::max)(m_camera.height, 1.0)) * (1.0 + space * 8.0); // 우주에서는 땅이 뿌옇게 덮이지 않게
 		m_uniforms.fogColor    = glm::vec4(fog, m_settings.isShowFog ? static_cast<float>(1.0 / (std::max)(35000.0, horizon * 1.5)) : 0.0f);
 		m_uniforms.zenithColor = glm::vec4(zenith, static_cast<float>(m_camera.height));
 		m_uniforms.up          = glm::vec4(glm::vec3(m_camera.worldUp), static_cast<float>(std::fmod(Now(), 3600.0)));
@@ -434,6 +474,17 @@ namespace World
 		m_nearest = 1e30f; m_farthest = 100.0f;
 		for (const DrawNode& node : m_visibleTerrain) { m_nearest = (std::min)(m_nearest, node.distance); m_farthest = (std::max)(m_farthest, node.distance + static_cast<float>(node.patch->meters) * 1.5f); }
 		for (const DrawNode& node : m_visibleBuildings) m_nearest = (std::min)(m_nearest, node.distance);
+		for (Pole& pole : m_poles) {
+			const double side = &pole == m_poles ? 1.0 : -1.0;
+			glm::dvec3 closest(m_camera.lon, side * (std::max)(side * m_camera.lat, 85.05), 3000.0);
+			pole.isVisible = m_frame.isGlobe && pole.indexCount && !IsBeyondHorizon(m_frame.ToWorld(closest));
+			if (!pole.isVisible) continue;
+			closest.z = 0.0;
+			double distance = glm::length(m_frame.ToWorld(closest) - m_camera.eye);
+			m_nearest = (std::min)(m_nearest, static_cast<float>((std::max)(distance - 4000.0, 5.0)));
+			m_farthest = (std::max)(m_farthest, static_cast<float>(distance + 1200000.0));
+		}
+		m_objects.Prepare(*this, m_camera, m_frame, m_nearest, m_farthest);
 		if (m_nearest > 1e29f) m_nearest = 1.0f;
 		// 가까운 면은 화면 모서리 방향으로도 잘리지 않게 줄임
 		double tangent = std::tan(m_camera.fovY * 0.5 * Geo::kDegToRad), diagonal = std::sqrt(1.0 + tangent * tangent * (1.0 + m_camera.aspect * m_camera.aspect));
@@ -519,20 +570,13 @@ namespace World
 			}
 			glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, terrain ? terrain->heights : m_seaHeights);
 			program.Set("u_heightRect", rect);
+			program.Set("u_heightStep", terrain ? terrain->data->tile.step : kHeightStep);
 			program.Set("u_skirt", static_cast<float>((std::min)(node.patch->meters * 0.03, 3000.0)));
 			if (!isShadow) {
 				glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, terrain ? terrain->normals : m_seaNormals);
 				// 이 타일의 그림이 아직 없으면 받아 둔 상위 타일의 해당 부분을 사용
-				GLuint texture = 0; glm::vec4 imageRect(0.0f, 0.0f, 1.0f, 1.0f);
-				if (m_settings.isShowMap) for (TileKey key = node.key; key.z >= kImageMinZoom; key = key.Parent()) {
-					auto image = m_images.find(key.Id());
-					if (image == m_images.end() || !image->second.texture) continue;
-					image->second.used = m_frameNumber;
-					texture = image->second.texture;
-					int32_t up = node.key.z - key.z; float size = std::ldexp(1.0f, -up);
-					imageRect = glm::vec4((node.key.x - (key.x << up)) * size, (node.key.y - (key.y << up)) * size, size, size);
-					break;
-				}
+				glm::vec4 imageRect(0.0f, 0.0f, 1.0f, 1.0f);
+				GLuint texture = m_settings.isShowMap ? FindImage(node.key, imageRect) : 0;
 				glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, texture ? texture : m_whiteTexture);
 				program.Set("u_imageRect", imageRect);
 				program.Set("u_hasImage", texture ? 1.0f : 0.0f);
@@ -542,6 +586,100 @@ namespace World
 			glBindVertexArray(grid.vao);
 			glDrawElements(GL_TRIANGLES, grid.indexCount, GL_UNSIGNED_SHORT, nullptr);
 			PerfStats::Get().AddDraw(GL_TRIANGLES, grid.indexCount);
+		}
+	}
+
+	int32_t WorldScene::StyleMinZoom() const { return m_frame.isGlobe && !m_worldFile.empty() && m_camera.height > 500000.0 ? kImageMaxZoom + 1 : 6; } // 지구를 높은 곳에서 볼 때는 화면 전체를 전 세계 그림 하나로 그림
+
+	GLuint WorldScene::FindImage(const TileKey& node, glm::vec4& rect)
+	{
+		const int32_t styleMin = StyleMinZoom();
+		for (TileKey key = node; key.z >= 0; key = key.Parent()) {
+			for (MapStyle style : { m_settings.mapStyle, MapStyle::World }) {
+				if (style != MapStyle::World && (key.z < styleMin || !IsVWorldArea(key))) continue;
+				if (style == MapStyle::World && key.z > kWorldImageMaxZoom) continue;
+				key.layer = static_cast<int32_t>(style);
+				auto image = m_images.find(key.Id());
+				if (image == m_images.end() || !image->second.texture) continue;
+				image->second.used = m_frameNumber;
+				int32_t up = node.z - key.z; float size = std::ldexp(1.0f, -up);
+				rect = glm::vec4((node.x - (key.x << up)) * size, (node.y - (key.y << up)) * size, size, size);
+				return image->second.texture;
+			}
+		}
+		return 0;
+	}
+
+	bool WorldScene::IsRetryTime() const { return m_retryAt >= 0.0 && Now() > m_retryAt; }
+
+	// 극지방: 극점을 중심으로 한 고리 17개. 바깥 고리 하나는 타일과의 틈을 가리려고 아래로 내림
+	void WorldScene::CreatePoles()
+	{
+		constexpr int32_t columns = 256, rows = 16; // Tools/world/make_world_tiles.py와 같은 값
+		for (int32_t index = 0; index < 2 && !m_worldFile.empty(); index++) {
+			std::vector<uint8_t> packed, raw, image;
+			if (!ReadBlob(m_worldFile, TileLayer::PolarHeight, { 0, index, 0 }, packed) || !Decompress(packed.data(), packed.size(), raw) || raw.size() != (columns + 1) * (rows + 1) * sizeof(float)) continue;
+			Pole& pole = m_poles[index];
+			pole.heights.resize((columns + 1) * (rows + 1));
+			memcpy(pole.heights.data(), raw.data(), raw.size());
+			const double sign = index == 0 ? 1.0 : -1.0, edge = Geo::TileToLonLat({ 0.0, 0.0 }, 0).y;
+			WorldFrame globe; globe.isGlobe = true;
+			pole.center = globe.ToWorld({ 0.0, sign * 90.0, 0.0 });
+			struct Vertex { glm::vec3 position; float height; glm::vec3 up; glm::vec2 image; };
+			std::vector<Vertex> vertices; std::vector<uint16_t> indices;
+			for (int32_t row = -1; row <= rows; row++) for (int32_t column = 0; column <= columns; column++) {
+				const double lat = edge + (90.0 - edge) * (std::max)(row, 0) / rows, lon = -180.0 + 360.0 * column / columns, angle = lon * Geo::kDegToRad, radius = (90.0 - lat) / (90.0 - 84.8);
+				const float height = pole.heights[static_cast<size_t>((std::max)(row, 0)) * (columns + 1) + column];
+				Vertex vertex;
+				vertex.position = glm::vec3(globe.ToWorld({ lon, sign * lat, height - (row < 0 ? 20000.0 : 0.0) }) - pole.center);
+				vertex.height = height; vertex.up = glm::vec3(globe.Up({ lon, sign * lat, 0.0 }));
+				vertex.image = glm::vec2(std::cos(angle) * radius, std::sin(angle) * radius) * 0.5f + 0.5f;
+				vertices.push_back(vertex);
+			}
+			for (int32_t row = 0; row <= rows; row++) for (int32_t column = 0; column < columns; column++) {
+				uint16_t a = static_cast<uint16_t>(row * (columns + 1) + column), b = a + 1, c = static_cast<uint16_t>(a + columns + 1), d = c + 1;
+				if (index == 0) for (uint16_t i : { a, b, d, a, d, c }) indices.push_back(i);
+				else            for (uint16_t i : { a, d, b, a, c, d }) indices.push_back(i);
+			}
+			pole.indexCount = static_cast<int32_t>(indices.size());
+			glGenVertexArrays(1, &pole.vao); glBindVertexArray(pole.vao); glGenBuffers(2, pole.buffers);
+			glBindBuffer(GL_ARRAY_BUFFER, pole.buffers[0]); glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pole.buffers[1]); glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * 2, indices.data(), GL_STATIC_DRAW);
+			const GLint sizes[] = { 3, 1, 3, 2 }; size_t offset = 0;
+			for (GLuint i = 0; i < 4; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offset)); offset += sizes[i] * sizeof(float); }
+			glBindVertexArray(0);
+			std::unique_ptr<ImageData> picture = ReadBlob(m_worldFile, TileLayer::PolarImage, { 0, index, 0 }, image) ? DecodeImage(image) : nullptr;
+			if (!picture) continue;
+			glGenTextures(1, &pole.texture); glBindTexture(GL_TEXTURE_2D, pole.texture);
+			glTexStorage2D(GL_TEXTURE_2D, 8, GL_RGBA8, picture->width, picture->height);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, picture->width, picture->height, GL_RGBA, GL_UNSIGNED_BYTE, picture->pixels.data());
+			glGenerateMipmap(GL_TEXTURE_2D);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+		}
+	}
+
+	float WorldScene::PoleHeight(double lon, double lat) const
+	{
+		const Pole& pole = m_poles[lat > 0.0 ? 0 : 1];
+		const double edge = Geo::TileToLonLat({ 0.0, 0.0 }, 0).y;
+		if (pole.heights.empty()) return 0.0f;
+		int32_t row = std::clamp(static_cast<int32_t>(std::lround((std::abs(lat) - edge) / (90.0 - edge) * 16.0)), 0, 16), column = std::clamp(static_cast<int32_t>(std::lround((std::remainder(lon, 360.0) + 180.0) / 360.0 * 256.0)), 0, 256);
+		return pole.heights[static_cast<size_t>(row) * 257 + column];
+	}
+
+	void WorldScene::DrawPoles()
+	{
+		for (Pole& pole : m_poles) {
+			if (!pole.isVisible) continue;
+			m_poleProgram.Use();
+			m_poleProgram.Set("u_origin", glm::vec3(pole.center - m_camera.eye));
+			m_poleProgram.Set("u_normals", 1); m_poleProgram.Set("u_image", 2); m_poleProgram.Set("u_shadowMap", 3);
+			m_poleProgram.Set("u_hasImage", m_settings.isShowMap && pole.texture ? 1.0f : 0.0f);
+			glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, m_seaNormals);
+			glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, pole.texture ? pole.texture : m_whiteTexture);
+			glBindVertexArray(pole.vao);
+			glDrawElements(GL_TRIANGLES, pole.indexCount, GL_UNSIGNED_SHORT, nullptr);
+			PerfStats::Get().AddDraw(GL_TRIANGLES, pole.indexCount);
 		}
 	}
 
@@ -562,7 +700,7 @@ namespace World
 
 	void WorldScene::DrawSelection()
 	{
-		if (!m_selectTriangles) return;
+		if (!m_selectTriangles || !m_settings.isShowBuilding) return;
 		m_selectProgram.Use();
 		SetPatch(m_selectProgram, Patch(m_selected.tile));
 		m_selectProgram.Set("u_range", 1.0f);
@@ -665,6 +803,7 @@ namespace World
 				DrawTerrain(m_terrainShadow, m_shadowTerrain[i], true);
 				m_buildingShadow.Use(); m_buildingShadow.Set("u_shadowMatrix", m_cascades[i].render);
 				DrawBuildings(m_buildingShadow, m_shadowBuildings[i], true);
+				m_objects.DrawShapes(&m_cascades[i].render);
 			}
 			glDisable(GL_POLYGON_OFFSET_FILL);
 		}
@@ -678,8 +817,10 @@ namespace World
 		glDepthFunc(m_isReversedZ ? GL_GREATER : GL_LESS);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D_ARRAY, m_shadowMap);
+		m_objects.DrawShapes(nullptr);
 		DrawBuildings(m_buildingProgram, m_visibleBuildings, false);
 		DrawTerrain(m_terrainProgram, m_visibleTerrain, false);
+		DrawPoles();
 
 		// 하늘은 아무것도 그려지지 않은 픽셀에만
 		glDepthFunc(m_isReversedZ ? GL_GEQUAL : GL_LEQUAL); glDepthMask(GL_FALSE);
@@ -687,6 +828,7 @@ namespace World
 		glBindVertexArray(m_emptyVao);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		DrawSelection();
+		m_objects.DrawOverlay(width, height);
 		glDepthMask(GL_TRUE);
 		if (m_isReversedZ) s_clipControl(kLowerLeft, kNegativeOneToOne);
 
@@ -712,6 +854,7 @@ namespace World
 
 	float WorldScene::GroundHeight(double lon, double lat) const
 	{
+		if (std::abs(lat) > 85.05) return PoleHeight(lon, lat);
 		glm::dvec2 position = Geo::LonLatToTile({ lon, lat }, kTerrainMaxZoom);
 		TileKey found, key{ kTerrainMaxZoom, static_cast<int32_t>(std::floor(position.x)), static_cast<int32_t>(std::floor(position.y)) };
 		const TerrainEntry* terrain = FindTerrain(key, found);
@@ -728,8 +871,9 @@ namespace World
 		// 가장 높은 땅·건물보다 위에 있으면 그 높이까지 건너뜀
 		double t = 0.0, limit = maxDistance;
 		glm::dvec3 hit;
-		if (m_frame.ToLonLat(origin).z > 3000.0) {
-			if (!WorldCamera::HitSurface(m_frame, origin, direction, 3000.0, hit)) return result;
+		const double ceiling = m_worldFile.empty() ? 3000.0 : 9000.0; // 가장 높은 산보다 위
+		if (m_frame.ToLonLat(origin).z > ceiling) {
+			if (!WorldCamera::HitSurface(m_frame, origin, direction, ceiling, hit)) return result;
 			t = glm::length(hit - origin);
 		}
 		if (WorldCamera::HitSurface(m_frame, origin, direction, -100.0, hit)) limit = (std::min)(limit, glm::length(hit - origin));

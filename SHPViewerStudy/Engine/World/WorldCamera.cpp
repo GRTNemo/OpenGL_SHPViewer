@@ -40,6 +40,23 @@ namespace World
 
 	void WorldCamera::ZoomTo(const WorldFrame& frame, const glm::dvec3& target, double factor)
 	{
+		if (frame.isGlobe) {
+			// 방위와 숙임각은 그대로 두고 높이만 바꾼 뒤, target이 화면의 같은 자리에 오도록 옆으로 옮김
+			const glm::dvec3 direction = glm::normalize(target - eye), place = frame.ToLonLat(target);
+			const glm::dvec3 local(glm::dot(direction, right), glm::dot(direction, up), glm::dot(direction, forward));
+			height = place.z + (height - place.z) * factor;
+			Update(frame);
+			for (int i = 0; i < 12; i++) {
+				glm::dvec3 hit;
+				if (!HitSurface(frame, eye, right * local.x + up * local.y + forward * local.z, place.z, hit)) break;
+				glm::dvec3 now = frame.ToLonLat(hit);
+				double east = std::remainder(place.x - now.x, 360.0), north = place.y - now.y;
+				lon += east; lat += north;
+				Update(frame);
+				if (std::abs(east) + std::abs(north) < 1e-10) break;
+			}
+			return;
+		}
 		glm::dvec3 position = frame.ToLonLat(target + (eye - target) * factor);
 		if (!std::isfinite(position.x) || !std::isfinite(position.y)) return;
 		lon = position.x; lat = position.y; height = position.z;

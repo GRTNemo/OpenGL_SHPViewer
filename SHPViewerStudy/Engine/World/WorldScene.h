@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 #include "World/GlUtil.h"
+#include "World/Objects.h"
 #include "World/TileLoader.h"
 #include "World/WorldCamera.h"
 
@@ -19,6 +20,13 @@ namespace World
 		int32_t  dayOfYear = 266;  // 9월 23일
 		int32_t  samples = 4;      // MSAA
 		double   detail = 1.0;     // 클수록 자세한 타일을 멀리까지 사용
+		glm::dvec4 area{ -180.0, -90.0, 180.0, 90.0 }; // 그릴 범위 (서, 남, 동, 북). 콘텐츠에 필요한 곳만 읽을 때 좁힘
+		int32_t  maxZoom = 19;     // 이보다 자세한 타일은 읽지 않음
+		bool IsInArea(const TileKey& key) const
+		{
+			glm::dvec2 northWest = Geo::TileToLonLat({ key.x * 1.0, key.y * 1.0 }, key.z), southEast = Geo::TileToLonLat({ key.x + 1.0, key.y + 1.0 }, key.z);
+			return southEast.x > area.x && northWest.x < area.z && northWest.y > area.y && southEast.y < area.w;
+		}
 	};
 
 	// 모든 셰이더가 함께 쓰는 값 (std140 유니폼 버퍼). 위치는 모두 카메라 기준
@@ -48,22 +56,26 @@ namespace World
 	{
 	public:
 		~WorldScene() { Shutdown(); }
-		bool Initialize(const std::wstring& tileFile, const std::wstring& apiKey); // GL 컨텍스트가 연결된 상태에서 호출
+		bool Initialize(const std::wstring& tileFile, const std::wstring& worldFile, const std::wstring& apiKey); // GL 컨텍스트가 연결된 상태에서 호출
 		void Shutdown();
 		void Render(int32_t x, int32_t y, int32_t width, int32_t height); // 창 안 그릴 영역
 		bool IsIdle() const { return m_isIdle; }                          // 보이는 타일을 모두 읽었는지
-		bool NeedsRedraw() const { return m_needsRedraw || !m_isIdle || !(m_camera == m_drawnCamera); }
+		bool NeedsRedraw() const { return m_needsRedraw || !m_isIdle || !(m_camera == m_drawnCamera) || IsRetryTime() || m_objects.IsChanged(); }
 		void Redraw() { m_needsRedraw = true; }
 
 		WorldCamera&   Camera() { return m_camera; }
 		WorldFrame&    Frame()  { return m_frame; }
 		WorldSettings& Settings() { return m_settings; }
+		Objects&       Items() { return m_objects; }            // 콘텐츠가 올린 물체·선·글자
+		HeightReader&  Heights() { return m_heights; }          // 화면과 상관없는 정확한 땅 높이
+		bool IsBeyondHorizon(const glm::dvec3& world) const;    // 지구에 가려 안 보이는지
 		void ApplySettings();                                   // 설정을 바꾼 뒤 호출
 		float      GroundHeight(double lon, double lat) const;  // 지금 읽어 둔 가장 자세한 지형의 높이
 		PickResult Pick(double ndcX, double ndcY) const;        // 화면 위치(-1~1)에 보이는 지형·건물
 		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const;
 		void Select(const PickResult& pick);                    // 고른 건물 강조
 		const std::string& TileFile() const { return m_tileFile; }
+		const std::string& WorldFile() const { return m_worldFile; }
 
 	private:
 		struct TerrainEntry  { std::unique_ptr<TerrainData> data; GLuint heights = 0, normals = 0; uint64_t used = 0; };
@@ -84,7 +96,12 @@ namespace World
 		void UpdateProjection(int32_t width, int32_t height);
 		void UpdateCascades(double viewDistance);
 		Box  MakeBox(const TilePatch& patch, float minHeight, float maxHeight) const;
-		bool NodeBounds(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume, float& distance) const; // 보이면 true
+		bool NodeBounds(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume, float& distance, float widen = 1.0f) const; // 보이면 true. widen: 타일 밖으로 나온 건물까지 넣도록 옆으로 넓힘
+		bool IsRetryTime() const;                            // 받지 못한 그림을 다시 받을 때가 됐는지
+		GLuint FindImage(const TileKey& key, glm::vec4& rect); // 이 타일에 입힐 그림. 없으면 상위 타일의 해당 부분
+		int32_t StyleMinZoom() const;
+		void CreatePoles();
+		void DrawPoles();
 		void SelectTerrain(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
 		void SelectBuildings(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
 		bool CollectBuilding(const TileKey& key, const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
@@ -101,7 +118,7 @@ namespace World
 		WorldCamera   m_camera, m_drawnCamera;
 		WorldSettings m_settings;
 		FrameUniforms m_uniforms{};
-		std::string   m_tileFile;
+		std::string   m_tileFile, m_worldFile; // 우리나라 타일, 전 세계 타일(없으면 빈 글자)
 		std::wstring  m_apiKey;
 		bool     m_isReady = false, m_isIdle = false, m_needsRedraw = true;
 		uint64_t m_frameNumber = 0;
@@ -111,6 +128,8 @@ namespace World
 		TileQueue<TerrainData>  m_terrainQueue;
 		TileQueue<BuildingData> m_buildingQueue;
 		TileQueue<ImageData>    m_imageQueue;
+		std::shared_ptr<Downloads> m_downloads;
+		double m_retryAt = -1.0; // 받지 못한 그림을 다시 받을 시각
 		std::vector<TileQueue<TerrainData>::Request>  m_terrainRequests;
 		std::vector<TileQueue<BuildingData>::Request> m_buildingRequests;
 		std::vector<TileQueue<ImageData>::Request>    m_imageRequests;
@@ -125,7 +144,7 @@ namespace World
 		Cascade    m_cascades[kCascadeCount];
 		int32_t    m_cascadeCount = kCascadeCount; // 이번 프레임에 쓰는 그림자 맵 수
 
-		Program m_terrainProgram, m_buildingProgram, m_terrainShadow, m_buildingShadow, m_skyProgram, m_selectProgram;
+		Program m_terrainProgram, m_buildingProgram, m_terrainShadow, m_buildingShadow, m_skyProgram, m_selectProgram, m_poleProgram;
 		GLuint  m_uniformBuffer = 0, m_emptyVao = 0, m_whiteTexture = 0, m_seaHeights = 0, m_seaNormals = 0;
 		struct Grid { GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; } m_grids[7]; // 한 변 1, 2, 4 ... 64칸
 		GLuint  m_sceneTarget = 0, m_sceneColor = 0, m_sceneDepth = 0, m_resolveTarget = 0, m_resolveColor = 0;
@@ -133,6 +152,12 @@ namespace World
 		GLuint  m_shadowTarget = 0, m_shadowMap = 0;
 		bool    m_isReversedZ = false; // EXT_clip_control이 있으면 먼 곳까지 정밀한 거꾸로 된 깊이 사용
 
+		// 웹 메르카토르 타일이 없는 위도 85.05도 너머를 덮는 둥근 면 (0 북극, 1 남극)
+		struct Pole { GLuint vao = 0, buffers[2] = {}, texture = 0; int32_t indexCount = 0; std::vector<float> heights; glm::dvec3 center{ 0.0 }; bool isVisible = false; } m_poles[2];
+		float PoleHeight(double lon, double lat) const;
+
+		Objects      m_objects;
+		HeightReader m_heights;
 		PickResult m_selected;
 		GLuint m_selectVao = 0, m_selectBuffer = 0; int32_t m_selectTriangles = 0, m_selectLines = 0; // 정점 수
 	};

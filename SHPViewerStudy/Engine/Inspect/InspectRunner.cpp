@@ -63,6 +63,13 @@ void InspectRunner::Tick()
 			m_isWaiting = true;
 			m_idleTicks = 0;
 		}
+		else if (words[0] == "shot" && words.size() >= 2) { // 카메라를 그대로 두고 저장
+			m_pose.name = words[1];
+			m_pose.waitSeconds = words.size() > 2 ? std::stod(words[2]) : 20.0;
+			m_poseStart = std::chrono::steady_clock::now();
+			m_isWaiting = true;
+			m_idleTicks = 0;
+		}
 		else m_hooks.command(words[0], std::vector<std::string>(words.begin() + 1, words.end()));
 		return;
 	}

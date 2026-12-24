@@ -6,6 +6,7 @@
 #include <chrono>
 
 // 검사 모드: 정해진 위치로 카메라를 옮겨 화면과 측정값을 파일로 저장한다.
+//   shot 이름 [대기초]                           카메라를 그대로 두고 저장
 // 실행: SHPViewer.exe /inspect=명령파일 /out=저장폴더
 // 명령 파일 한 줄 = 명령 하나 (Tools/inspect/*.txt 참고)
 //   set  이름 값                                  화면 설정 바꾸기

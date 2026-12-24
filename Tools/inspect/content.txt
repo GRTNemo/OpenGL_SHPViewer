@@ -1,0 +1,18 @@
+set content 0
+shot start 8
+set button 1
+set run 1
+cam near 126.9780 37.6560 960 0 60 3
+set run 25
+cam far 126.9780 37.6480 1150 0 60 3
+set button 2
+set button 1
+set run 25
+shot precise 2
+set content -1
+set content 1
+shot quiz 8
+set button 0
+set run 4
+shot answer 8
+set content -1

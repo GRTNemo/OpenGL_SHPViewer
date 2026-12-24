@@ -40,5 +40,5 @@ void main()
 		albedo *= 0.78 + 0.22 * smoothstep(0.0, 6.0, v_wall.y); // 바닥 쪽을 조금 어둡게
 	}
 	vec3 color = shade(albedo, normal, up, sunVisibility(v_position, normal)) + glow;
-	o_color = vec4(applyFog(color, v_position), 1.0);
+	o_color = vec4(applyFog(color, v_position, normalize(v_up)), 1.0);
 }

@@ -17,25 +17,39 @@ float sunVisibility(vec3 position, vec3 normal)
 	return mix(sum / 9.0, 1.0, fade);
 }
 
+// 지구를 볼 때 시선이 지나는 공기의 두께에 따른 하늘 밝기. 땅에서는 1, 우주에서는 지구 둘레의 얇은 띠만 1에 가까움
+float airAmount(vec3 direction)
+{
+	if (u_earthCenter.w <= 0.0) return 1.0;
+	float along = dot(u_earthCenter.xyz, direction);                              // 지구 중심과 가장 가까워지는 지점까지의 거리
+	float altitude = u_zenithColor.w;
+	float lowest = altitude;
+	if (along > 0.0) lowest = max(length(u_earthCenter.xyz - direction * along) - u_earthCenter.w * 0.9983, 0.0);
+	float path = along > 0.0 ? 60.0 : 1.0 / (max(dot(direction, u_up.xyz), 0.0) + 0.025); // 옆으로 볼수록 공기를 길게 지남
+	return 1.0 - exp(-4.0 * path * exp(-lowest / 8000.0));
+}
+
 vec3 skyColor(vec3 direction)
 {
 	float elevation = dot(direction, u_up.xyz);
 	float t = pow(clamp(elevation, 0.0, 1.0), 0.45);
 	vec3 color = mix(u_fogColor.rgb, u_zenithColor.rgb, t);
 	float toSun = max(dot(direction, u_sunDirection.xyz), 0.0);
-	return color + u_sunColor.rgb * (0.10 * pow(toSun, 8.0) + 0.25 * pow(toSun, 64.0));
+	return color + u_sunColor.rgb * (0.10 * pow(toSun, 8.0) + 0.25 * pow(toSun, 64.0)) * (1.0 - u_sunColor.w);
 }
 
-vec3 applyFog(vec3 color, vec3 position)
+vec3 applyFog(vec3 color, vec3 position, vec3 up)
 {
 	float distance = length(position);
 	float amount = 1.0 - exp(-distance * u_fogColor.w);
-	return mix(color, skyColor(normalize(position)), amount);
+	float day = mix(1.0, smoothstep(-0.12, 0.15, dot(up, u_sunDirection.xyz)), u_sunColor.w);
+	return mix(color, mix(skyColor(normalize(position)), vec3(0.35, 0.60, 0.95), u_sunColor.w) * day, amount);
 }
 
 vec3 shade(vec3 albedo, vec3 normal, vec3 up, float visibility)
 {
 	float sun = max(dot(normal, u_sunDirection.xyz), 0.0) * visibility;
 	float hemisphere = dot(normal, up) * 0.5 + 0.5;
-	return albedo * (u_sunColor.rgb * sun + mix(u_groundLight.rgb, u_skyLight.rgb, hemisphere));
+	float day = mix(1.0, smoothstep(-0.12, 0.15, dot(up, u_sunDirection.xyz)), u_sunColor.w); // 우주에서 본 낮과 밤
+	return albedo * (u_sunColor.rgb * sun + mix(u_groundLight.rgb, u_skyLight.rgb, hemisphere) * (0.14 + 0.86 * day));
 }

@@ -25,10 +25,11 @@ void main()
 	vec3 color = shade(albedo, normal, up, visibility);
 	if (abs(v_height) < 0.12) { // 바다: 하늘이 비치고 해 쪽이 반짝임
 		vec3 view = normalize(-v_position);
+		float day = mix(1.0, smoothstep(-0.12, 0.15, dot(up, u_sunDirection.xyz)), u_sunColor.w);
 		float fresnel = 0.02 + 0.6 * pow(1.0 - max(dot(view, up), 0.0), 5.0);
 		vec3 reflected = reflect(-view, up);
-		color = mix(color, skyColor(reflected), fresnel);
+		color = mix(color, skyColor(reflected) * day, fresnel * (1.0 - 0.7 * u_sunColor.w));
 		color += u_sunColor.rgb * pow(max(dot(reflected, u_sunDirection.xyz), 0.0), 180.0) * 0.5 * visibility;
 	}
-	o_color = vec4(applyFog(color, v_position), 1.0);
+	o_color = vec4(applyFog(color, v_position, up), 1.0);
 }

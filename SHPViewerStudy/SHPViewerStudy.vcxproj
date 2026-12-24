@@ -95,16 +95,16 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_WINDOWS;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>JPH_OBJECT_STREAM;JPH_FLOATING_POINT_EXCEPTIONS_ENABLED;_WINDOWS;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\include;$(ProjectDir)App;$(ProjectDir)Engine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\include;$(ProjectDir);$(ProjectDir)App;$(ProjectDir)Engine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DisableSpecificWarnings>4819;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalLibraryDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>C:\Users\egis\dev\vcpkg\installed\x64-windows\debug\lib\Jolt.lib;proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -172,9 +172,9 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_WINDOWS;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>JPH_OBJECT_STREAM;JPH_FLOATING_POINT_EXCEPTIONS_ENABLED;_WINDOWS;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\include;$(ProjectDir)App;$(ProjectDir)Engine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\include;$(ProjectDir);$(ProjectDir)App;$(ProjectDir)Engine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <DisableSpecificWarnings>4819;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
@@ -183,7 +183,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalLibraryDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>C:\Users\egis\dev\vcpkg\installed\x64-windows-static\lib\Jolt.lib;proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -200,6 +200,12 @@
     <ResourceCompile Include="App\SHPViewerStudy.rc" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resource\Shader\World\label.frag" />
+    <None Include="Resource\Shader\World\label.vert" />
+    <None Include="Resource\Shader\World\line.vert" />
+    <None Include="Resource\Shader\World\object.frag" />
+    <None Include="Resource\Shader\World\object.vert" />
+    <None Include="Resource\Shader\World\pole.vert" />
     <None Include="Resource\Shader\World\select.frag" />
     <None Include="Resource\Shader\World\select.vert" />
     <None Include="Resource\Shader\World\sky.frag" />
@@ -227,6 +233,10 @@
     <Image Include="res\Toolbar.bmp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="App\UI\CContentPage.h" />
+    <ClInclude Include="Content\Physics.h" />
+    <ClInclude Include="Content\Content.h" />
+    <ClInclude Include="Engine\World\Objects.h" />
     <ClInclude Include="App\UI\CWorldPage.h" />
     <ClInclude Include="App\WorldMode.h" />
     <ClInclude Include="Engine\World\TileFormat.h" />
@@ -285,6 +295,12 @@
     <ClInclude Include="Engine\VertexBuffer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="App\UI\CContentPage.cpp" />
+    <ClCompile Include="Content\RollingBall.cpp" />
+    <ClCompile Include="Content\WhichWay.cpp" />
+    <ClCompile Include="Content\Physics.cpp" />
+    <ClCompile Include="Content\ContentHost.cpp" />
+    <ClCompile Include="Engine\World\Objects.cpp" />
     <ClCompile Include="App\UI\CWorldPage.cpp" />
     <ClCompile Include="App\WorldMode.cpp" />
     <ClCompile Include="Engine\World\BuildingAttributes.cpp" />

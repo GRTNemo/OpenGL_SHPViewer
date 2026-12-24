@@ -19,7 +19,6 @@ Layer& LayerManager::CreateLayer(std::string name, uint32_t shpType, BoundingBox
     newLayer.m_quadTree = std::make_unique<QuadTree>(newLayer);
     newLayer.m_boundingBox = layerBox;
     newLayer.m_isVisible = true;
-    if (m_layers.size() == 1) newLayer.m_isBuilding = true; // 첫 번째 레이어(건물 정보)일 시 표시, 높이값 적용을 위해
 
     static std::random_device rand;
     static std::mt19937 gen(rand());

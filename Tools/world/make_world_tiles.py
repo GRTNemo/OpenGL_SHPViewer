@@ -210,11 +210,11 @@ def make_polar_heights(world, store):
 def main(world, near, korea, images, target, what="all"):
     begin = time.time()
     db = sqlite3.connect(target)
-    db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; CREATE TABLE IF NOT EXISTS tiles(id INTEGER PRIMARY KEY, data BLOB); CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT);")
+    # 끝까지 만든 뒤 한 번에 저장해, 중간에 멈춰도 원래 파일이 남음
+    db.executescript("CREATE TABLE IF NOT EXISTS tiles(id INTEGER PRIMARY KEY, data BLOB); CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT);")
 
     def store(rows):
         db.executemany("INSERT OR REPLACE INTO tiles VALUES(?,?)", rows)
-        db.commit()
 
     if what in ("terrain", "all"):
         db.execute("DELETE FROM tiles WHERE id < ?", (tile_id(2, 0, 0, 0),))

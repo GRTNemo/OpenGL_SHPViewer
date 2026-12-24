@@ -227,6 +227,7 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	// 메뉴를 열거나 창을 끌면 DrawNextFrame이 불리지 않으므로 잠시 멈추면 타이머가 다시 맡음
 	bool isIdleDrawing = m_isIdleDrawing && std::chrono::steady_clock::now() - m_lastTime < std::chrono::milliseconds(50);
 	if (!isIdleDrawing) {
+		m_isIdleDrawing = false;
 		UpdateFrame();
 		Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
 	}

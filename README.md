@@ -1,0 +1,81 @@
+# SHP Viewer
+
+SHP 파일을 열어 보고 편집하는 프로그램에 전국 3D 지도(평면·지구)와, 그 위에서 돌아가는 콘텐츠를 더한 것입니다. C++, MFC, OpenGL ES 3.0(ANGLE)로 만들었습니다.
+
+| 폴더 | 내용 |
+|---|---|
+| `SHPViewerStudy/App` | 창, 왼쪽·오른쪽 패널, 마우스·키보드 |
+| `SHPViewerStudy/Engine` | SHP 읽기와 편집 화면. `Engine/World`는 3D 지도 |
+| `SHPViewerStudy/Content` | 3D 지도 위에서 돌아가는 콘텐츠와 물리 |
+| `TileConverter` | SHP를 3D 지도용 타일 파일로 바꾸는 프로그램 |
+| `Tools/world` | 전 세계 높이와 위성 사진을 타일 파일로 바꾸는 스크립트 |
+| `Tools/inspect` | 화면을 정해진 위치에서 자동으로 저장하는 검사 명령 |
+
+## 다른 PC에서 실행하기
+
+저장소에는 코드만 있습니다. SHP, 변환한 타일, 인증키는 올리지 않으므로 따로 준비해야 합니다.
+
+1. Visual Studio(C++ 데스크톱 개발, MFC, 도구 집합 v145)와 [vcpkg](https://github.com/microsoft/vcpkg)를 설치합니다.
+2. 라이브러리를 설치합니다. Release는 정적 런타임(`/MT`)을 쓰므로 Jolt와 meshoptimizer는 `x64-windows-static`도 필요합니다.
+   ```
+   vcpkg install angle proj sqlite3 zlib joltphysics meshoptimizer --triplet x64-windows
+   vcpkg install joltphysics meshoptimizer --triplet x64-windows-static
+   ```
+3. 헤더만 있는 라이브러리 [glm](https://github.com/g-truc/glm)과 [CDT](https://github.com/artem-ogre/CDT)를 `installed/x64-windows/include`의 `glm`, `CDT` 폴더에 복사합니다.
+4. `SHPViewerStudy.vcxproj`와 `TileConverter.vcxproj`에 적힌 vcpkg 경로(`C:\Users\egis\dev\vcpkg`)를 자기 PC의 경로로 바꿉니다.
+5. `SHPViewerStudy/Resource/config.sample.ini`를 같은 폴더에 `config.ini`로 복사하고 브이월드 인증키를 적습니다. 키가 없으면 배경 지도 없이 지형과 건물만 나옵니다.
+6. 타일 파일 `korea.tiles`, `world.tiles`를 `SHPViewerStudy/TileData`에 넣습니다. 이미 만든 파일을 복사하거나 아래 방법으로 만듭니다.
+7. `SHPViewerStudy.slnx`를 열어 x64 Release로 빌드하고 실행합니다.
+
+## 타일 파일 만들기
+
+```
+TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--elevation 고도.bin]
+```
+
+shp 폴더 안에 `건물/건물 모음`, `등고선/등고선_모음`, `행정구역/행정구역 모음`이 있어야 합니다. `--box`를 주면 그 범위만 바꿉니다. 원본 SHP는 읽기만 합니다.
+
+건물 SHP를 고쳤을 때는 `--update --box ...`로 그 부근의 건물 타일만 다시 만듭니다. 프로그램의 "3D 지도" 탭에 있는 "이 부근 건물 갱신"이 화면 가운데를 기준으로 같은 일을 합니다. 건물을 지워 레코드 번호가 바뀐 파일은 전체를 다시 변환해야 합니다.
+
+전 세계 지형과 사진은 NOAA ETOPO 2022와 NASA Blue Marble을 내려받아 `Tools/world`의 두 스크립트로 만듭니다. 사용법은 각 파일 맨 위에 있습니다. `world.tiles`가 없어도 프로그램은 돌아가며, 지구 모드에서 한국 밖이 비어 보입니다.
+
+## 콘텐츠 추가하기
+
+`SHPViewerStudy/Content`에 `.cpp` 파일을 하나 만들어 프로젝트에 넣으면 "콘텐츠" 탭 목록에 나타납니다. 엔진 코드는 고치지 않습니다.
+
+```cpp
+#include <pch.h>
+#include "Content/Content.h"
+
+class Lighthouse : public Content
+{
+	void Start(ContentHost& host) override
+	{
+		World::Shape tower;
+		tower.kind = World::ShapeKind::Cylinder;
+		tower.size = { 20.0f, 20.0f, 80.0f };                      // 동서, 남북, 높이 (m)
+		tower.lonLat = { 129.0, 35.05, host.GroundHeight(129.0, 35.05) + 40.0 };
+		host.Items().Add(tower);
+		host.FlyAround(129.0, 35.05, 800.0, 0.0, 60.0, 2.0);       // 2초 동안 날아가서 바라봄
+		host.SetMessage(L"등대를 세웠습니다.");
+	}
+};
+static RegisterContent s_register(L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); });
+```
+
+`ContentHost`가 카메라, 땅 높이, 거리와 방위, 물체·선·글자, 물리, 왼쪽 패널의 글과 단추를 제공합니다. 끝내면 물체와 카메라, 지도 설정을 시작 전으로 되돌립니다. 물리를 쓰는 본보기는 `RollingBall.cpp`입니다.
+
+## 자동 검사
+
+```
+x64\Release\SHPViewer.exe /inspect=Tools\inspect\world_korea.txt /out=결과폴더
+```
+
+명령 파일에 적힌 위치마다 화면을 PNG로 저장하고, 그리는 데 걸린 시간을 `report.txt`에 적습니다.
+
+## 자료 출처
+
+- 건물, 등고선, 행정구역: 국가공간정보 SHP (자료별 이용 조건을 따름)
+- 배경 지도, 한국 위성 사진: 브이월드
+- 전 세계 높이: NOAA ETOPO 2022
+- 전 세계 사진: NASA Blue Marble

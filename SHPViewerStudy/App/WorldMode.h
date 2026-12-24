@@ -24,6 +24,7 @@ public:
 	void UpdateKeys(const KeyState& keys, double seconds);
 
 	std::function<void(const World::PickResult&)> onClick; // 끌지 않고 눌렀다 뗐을 때
+	std::string TestControl(const std::string& kind, double x0, double y0, double x1, double y1); // 검사 모드: 마우스 조작을 흉내 내고 커서 아래 지점이 얼마나 벗어났는지 잰다 (화면 위치 0~1)
 	CString DescribePick(const World::PickResult& pick) const; // 고른 위치와 건물 속성을 글로
 
 private:

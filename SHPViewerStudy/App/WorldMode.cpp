@@ -97,3 +97,26 @@ CString WorldMode::DescribePick(const World::PickResult& pick) const
 	for (const auto& [name, value] : m_attributes.Read(pick.building)) text.AppendFormat(_T("%s: %s\n"), name.c_str(), value.c_str());
 	return text;
 }
+
+std::string WorldMode::TestControl(const std::string& kind, double x0, double y0, double x1, double y1)
+{
+	auto toPoint = [&](double x, double y) { return CPoint(m_x + static_cast<int32_t>(x * m_width), static_cast<int32_t>(y * m_height)); };
+	CPoint from = toPoint(x0, y0), to = kind == "wheel" ? from : toPoint(x1, y1);
+	glm::dvec3 before;
+	if (!SurfaceUnder(from, before)) return kind + ": 시작 지점이 땅이 아님";
+	double startDistance = glm::length(before - m_scene.Camera().eye);
+	if (kind == "wheel") for (int32_t i = 0; i < static_cast<int32_t>(x1); i++) OnWheel(y1, from);
+	else {
+		OnButtonDown(kind == "drag", from);
+		for (int32_t i = 1; i <= 20; i++) OnMouseMove(CPoint(from.x + (to.x - from.x) * i / 20, from.y + (to.y - from.y) * i / 20));
+		OnButtonUp(kind == "drag", to);
+	}
+	// 처음 잡은 지점이 지금 화면 어디에 있는지: 돌리기와 확대는 제자리, 끌기는 커서 위치여야 함
+	const World::WorldCamera& camera = m_scene.Camera();
+	double x, y; ToNdc(kind == "orbit" ? from : to, x, y);
+	glm::dvec3 toPointDirection = glm::normalize(before - camera.eye);
+	double angle = std::acos(std::clamp(glm::dot(toPointDirection, camera.Ray(x, y)), -1.0, 1.0));
+	char text[256];
+	snprintf(text, sizeof(text), "%s: 어긋남 %.2f px, 거리 %.1f -> %.1f m, 방위 %.1f, 숙임 %.1f, 높이 %.1f", kind.c_str(), angle / glm::radians(camera.fovY) * m_height, startDistance, glm::length(before - camera.eye), camera.heading, camera.tilt, camera.height);
+	return text;
+}

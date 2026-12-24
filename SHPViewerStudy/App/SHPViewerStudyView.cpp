@@ -753,7 +753,12 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "globe")     settings.isGlobe = isOn;
 			if (values[0] == "hour")      settings.hour = std::stod(values[1]);
 			if (values[0] == "samples")   settings.samples = std::stoi(values[1]);
-			if (values[0] == "pick" && values.size() >= 3) ShowPickedInfo(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2]))); // 화면 위치 -1~1
+			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1
+				World::PickResult pick = m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2]));
+				ShowPickedInfo(pick);
+				World::Log(std::string(CW2A(m_world.DescribePick(pick), CP_UTF8)));
+			}
+			if ((values[0] == "drag" || values[0] == "orbit" || values[0] == "wheel") && values.size() >= 5) World::Log(m_world.TestControl(values[0], std::stod(values[1]), std::stod(values[2]), std::stod(values[3]), std::stod(values[4])));
 			m_world.Scene().ApplySettings();
 			return;
 		}

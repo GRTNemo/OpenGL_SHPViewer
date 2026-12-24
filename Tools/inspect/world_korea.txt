@@ -1,0 +1,10 @@
+cam korea 127.8 34.0 500000 0 25 9
+cam seoul 126.978 37.545 900 0 65 9
+set satellite 1
+cam seorak 128.465 38.09 2500 0 65 9
+cam jeju 126.53 33.20 6000 0 60 9
+cam dokdo 131.866 37.232 900 0 55 9
+set satellite 0
+cam gangnam 127.0276 37.4900 500 0 60 9
+set pick 0 0
+cam gangnam_pick 127.0276 37.4900 500 0 60 6

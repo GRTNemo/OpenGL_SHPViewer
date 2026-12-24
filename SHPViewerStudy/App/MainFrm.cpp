@@ -50,6 +50,13 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;      // 만들지 못했습니다.
 	}
 
+	// 연결된 기능이 없는 기본 버튼 제거 (열기, 저장, 정보만 남김)
+	CToolBarCtrl& toolBar = m_wndToolBar.GetToolBarCtrl();
+	for (UINT id : { ID_FILE_NEW, ID_EDIT_CUT, ID_EDIT_COPY, ID_EDIT_PASTE, ID_FILE_PRINT }) {
+		int index = toolBar.CommandToIndex(id);
+		if (index >= 0) toolBar.DeleteButton(index);
+	}
+
 	if (!m_wndStatusBar.Create(this)) {
 		TRACE0("상태 표시줄을 만들지 못했습니다.\n");
 		return -1;      // 만들지 못했습니다.

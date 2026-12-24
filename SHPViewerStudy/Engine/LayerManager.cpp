@@ -290,9 +290,6 @@ glm::dvec3 LayerManager::Picking(glm::dvec3& rayStart, glm::dvec3& rayDir, CRigh
         }
     }
 
-    if ((beforePickingLayerId != m_pickingLayerId || beforePickingObjectId != m_pickingObjectId) && m_pickingLayerId != -1 && m_pickingObjectId != -1)
-        m_editObject.SetIsEditting(false);
-
     if (m_pickingObjectId == -1 && beforePickingObjectId != -1) {
         rightPanel.Show(false);
         m_pickingLayerId = m_pickingObjectId = -1;
@@ -401,17 +398,22 @@ void LayerManager::ReOrderLayer(std::vector<LayerItemData>& items)
 }
 
 
-void LayerManager::SetHoverObject()
+bool LayerManager::SetHoverObject()
 {
-    if (m_uiState->isCreateObjectMode) return;
+    if (m_uiState->isCreateObjectMode) return false;
 
     Layer* layer = GetLayerById(m_pickingLayerId); // 인덱스 대신 아이디 조회
     if (!layer || m_pickingObjectId == -1) {
+        bool wasHovering = m_isHovering;
         m_isHovering = false;
-        return;
+        return wasHovering;
     }
 
-    m_isHovering = true;
+    if (m_isHovering && m_hoverLayerId == m_pickingLayerId && m_hoverObjectId == m_pickingObjectId) return false; // 같은 객체면 그대로
+
+    m_isHovering    = true;
+    m_hoverLayerId  = m_pickingLayerId;
+    m_hoverObjectId = m_pickingObjectId;
 
     MeshManager* mesh = layer->m_renderer->m_mesh.get();
     DrawInfo polyInfo = mesh->m_polygonDrawInfos[m_pickingObjectId];
@@ -434,6 +436,7 @@ void LayerManager::SetHoverObject()
         m_hoverLineIndices.push_back(mesh->m_lineIndices[lineInfo.indexOffset + i] - polyInfo.vertexOffset);
 
     m_hoverOverlay.Upload(m_hoverVertices, m_hoverPolygonIndices, m_hoverLineIndices, GL_DYNAMIC_DRAW);
+    return true;
 }
 
 // 레이어 저장

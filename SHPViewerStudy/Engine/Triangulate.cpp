@@ -97,6 +97,10 @@ std::vector<uint32_t> Triangulate::TriangulatePolygonCDT(const PolyObject& polyg
 			triIndices.push_back((uint32_t)tri.vertices[1]);
 			triIndices.push_back((uint32_t)tri.vertices[2]);
 		}
+
+		// 외곽선이 스스로 교차하면 CDT가 교차점에 정점을 추가하므로, 추가된 정점도 가져오기
+		for (size_t i = flatRingOut.size(); i < cdt.vertices.size(); i++)
+			flatRingOut.push_back({ cdt.vertices[i].x, cdt.vertices[i].y });
 	}
 	catch (const std::exception& /*e*/) {
 		// 에러가 발생한 다각형은 빈 인덱스를 반환하여 화면에 그리지 않고 무시함

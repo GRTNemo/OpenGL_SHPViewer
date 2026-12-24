@@ -211,7 +211,7 @@ void QuadTree::SearchRenderingData(std::vector<int32_t>& renderObjectIds, int32_
 	// 충분히 큰 경우
 	if (!node.m_objectIds.empty()) {
 		int32_t parentId = currentNodeId;
-		while (!m_nodes[parentId].m_isVisibleNode && parentId != -1) {
+		while (parentId != -1 && !m_nodes[parentId].m_isVisibleNode) {
 			m_nodes[parentId].m_isVisibleNode = true;
 			m_visibleNodeIds.push_back(parentId); // 이 노드는 화면에 보이는 노드 목록에 추가
 			parentId = m_nodes[parentId].m_parentNodeId;

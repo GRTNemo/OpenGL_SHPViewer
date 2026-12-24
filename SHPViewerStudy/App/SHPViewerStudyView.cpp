@@ -35,7 +35,8 @@ BEGIN_MESSAGE_MAP(CSHPViewerStudyView, CView)
 	ON_WM_KEYDOWN()		// OnKeyDown
 	ON_WM_KEYUP()		// OnKeyUp
 	ON_WM_DROPFILES()	// OnDropFiles
-	ON_COMMAND(ID_FILE_OPEN_SHP,    &CSHPViewerStudyView::OnFileOpenShp)
+	ON_COMMAND(ID_FILE_OPEN,        &CSHPViewerStudyView::OnFileOpenShp) // Ctrl+O
+	ON_COMMAND(ID_FILE_SAVE,        &CSHPViewerStudyView::OnFileSaveLayer) // Ctrl+S
 	ON_COMMAND(ID_FILE_OPEN_FOLDER, &CSHPViewerStudyView::OnFileOpenFolder)
 END_MESSAGE_MAP()
 
@@ -85,7 +86,9 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	LinkCallbacksToUI(); // 콜백 연결 (View 멤버에 접근)
 	
 	// 카메라 초기화, UI 패널 부분 남기기
-	m_camera.Init(m_layerManager.m_layers.back()->m_boundingBox, rect.Width() - m_panelLeft.GetWidth() - m_panelRight.GetWidth(), rect.Height());
+	m_camera.Init(m_layerManager.m_layers.back()->m_boundingBox, rect.Width() - m_panelLeft.GetWidth(), rect.Height());
+
+	m_hitPoint = glm::dvec3(m_layerManager.m_layers.back()->m_boundingBox.GetCenter(), 0.0); // 첫 피킹 전 기준 위치
 
 	// 렌더 초기화
 	if (!m_layerManager.InitRenderer(m_hWnd, &m_uiState))                 return -1;
@@ -119,21 +122,10 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 	LeftPanelCallbacks callback;
 	callback.controlCallbacks.onGotoLayer        = [this](int32_t value) { if (value < 0) return;
 		int32_t layerIndex = m_layerManager.m_layerIdToIndex[value];
-		m_camera.Init(m_layerManager.m_layers[layerIndex]->m_boundingBox, m_uiSize.clientWidth - m_panelLeft.GetWidth() - m_panelRight.GetWidth(), m_uiSize.clientHeight);
+		m_camera.Init(m_layerManager.m_layers[layerIndex]->m_boundingBox, m_uiSize.clientWidth - m_uiSize.panelWidth, m_uiSize.clientHeight);
 		m_layerManager.ReDraw(); SetFocus(); };
 	callback.controlCallbacks.onDeleteLayer      = [this](int32_t value) { m_panelLeft.m_pageControl.RefreshLayerList(m_layerManager); m_layerManager.ReDraw(); SetFocus(); };
-	callback.controlCallbacks.onSaveLayer = [this](int32_t value) {
-		std::vector<int32_t> targets = m_layerManager.GetDirtyLayerIds(true); // 선택된 레이어 또는 보이는 레이어들
-		if (targets.empty()) { AfxMessageBox(_T("저장할 변경사항이 없습니다.")); return; }
-
-		CString msg;
-		msg.Format(_T("%d개 레이어에 저장되지 않은 변경사항이 있습니다.\n저장하시겠습니까?"), (int)targets.size());
-		if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-
-		for (int32_t id : targets) m_layerManager.SaveLayer(id);
-		AfxMessageBox(_T("저장이 완료되었습니다."));
-		targets.clear();
-	};
+	callback.controlCallbacks.onSaveLayer        = [this](int32_t value) { OnFileSaveLayer(); };
 
 	callback.visibilityCallbacks.onObjectMBR     = [this](bool value) { m_uiState.isShowObjectMBR   = value; m_layerManager.ReDraw(); SetFocus(); };
 	callback.visibilityCallbacks.onNodeMBR       = [this](bool value) { m_uiState.isShowNodeMBR     = value; m_layerManager.ReDraw(); SetFocus(); };
@@ -146,13 +138,13 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 
 	callback.pickingCallbacks.onPicking          = [this](bool value) { m_uiState.isPickingMode     = value; if (!value) m_panelRight.Show(false);       m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onThirdMode        = [this](bool value) { m_uiState.isCameraThirdMode = value; SetFocus(); };
-	callback.pickingCallbacks.onEditObjectMode   = [this](bool value) { m_uiState.isEditObjectMode  = value; if (value) m_uiState.isPickingMode = false; else m_layerManager.m_editObject.CancelEditObject(); m_layerManager.ReDraw(); SetFocus(); };
+	callback.pickingCallbacks.onEditObjectMode   = [this](bool value) { if (value) m_uiState.isPickingMode = false; else FinishEdit(false); m_uiState.isEditObjectMode  = value; m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onEditObjectSave   = [this](bool value) { m_layerManager.m_editObject.SaveEditObject(m_layerManager.m_layers); m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onEditObjectCancle = [this](bool value) { m_layerManager.m_editObject.CancelEditObject();                      m_layerManager.ReDraw(); SetFocus(); };
-	callback.pickingCallbacks.onCreateCircle     = [this](bool value) { m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(1, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
-	callback.pickingCallbacks.onCreateRectangle  = [this](bool value) { m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(2, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
-	callback.pickingCallbacks.onCreateTriangle   = [this](bool value) { m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(3, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
-	callback.pickingCallbacks.onDeleteObject     = [this](bool value) { m_layerManager.m_editObject.DeleteObject(m_layerManager.m_layers); m_layerManager.ReDraw(); SetFocus(); };
+	callback.pickingCallbacks.onCreateCircle     = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(1, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
+	callback.pickingCallbacks.onCreateRectangle  = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(2, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
+	callback.pickingCallbacks.onCreateTriangle   = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(3, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
+	callback.pickingCallbacks.onDeleteObject     = [this](bool value) { if (!ConfirmDeleteObject()) return; m_layerManager.m_editObject.DeleteObject(m_layerManager.m_layers); m_layerManager.ReDraw(); SetFocus(); };
 	m_panelLeft.SetCallbacks(callback);
 }
 
@@ -222,7 +214,7 @@ void CSHPViewerStudyView::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	if (IsInUIPanel(point))  return; // UI 패널 위에서는 카메라가 반응하지 않도록 차단
 	//if (m_uiState.isPickingMode)     { PickingObj(point); m_panelLeft.UpdatePickingInfo(m_hitPoint); } // 피킹 모드
-	if (m_uiState.isEditObjectMode)  { PickingObj(point); m_panelLeft.UpdatePickingInfo(m_hitPoint); m_layerManager.m_editObject.SetEditObject(m_layerManager.m_layers); } // 객체 편집 모드
+	if (m_uiState.isEditObjectMode && !m_uiState.isCreateObjectMode && !SelectEditObject(point)) return; // 객체 편집 모드
 	if (m_uiState.isCameraThirdMode) { // 3인칭 카메라 조작 모드
 		glm::dvec3 hit = ClientToWorldPos(point);
 		if (std::isfinite(hit.x) && std::isfinite(hit.y)) { // nan 체크
@@ -314,7 +306,7 @@ BOOL CSHPViewerStudyView::OnMouseWheel(UINT nFlags, short zDelta, CPoint point)
 	ScreenToClient(&point);
 	if (IsInUIPanel(point)) return CView::OnMouseWheel(nFlags, zDelta, point);
 
-	double factor = (zDelta > 0) ? 1.0 : -1.0; // 일반 휠: 줌
+	double factor = static_cast<double>(zDelta) / WHEEL_DELTA; // 일반 휠 한 칸 = 1.0, 터치패드는 움직인 만큼
 
 	if (m_uiState.isCameraThirdMode) {
 		glm::dvec3 hit = ClientToWorldPos(point);
@@ -362,18 +354,60 @@ glm::dvec3 CSHPViewerStudyView::ClientToWorldPos(CPoint clientPos)
 // 객체 선택 (픽킹)
 glm::dvec3 CSHPViewerStudyView::PickingObj(CPoint clientPos)
 {
-	m_hitPoint = ClientToWorldPos(clientPos);
+	glm::dvec3 hit = ClientToWorldPos(clientPos);
+	if (std::isfinite(hit.x) && std::isfinite(hit.y)) m_hitPoint = hit; // 하늘을 가리키면(nan) 이전 위치 유지
 	glm::dvec3 pickingPos = m_layerManager.Picking(m_rayStart, m_rayDir, m_panelRight);
 
-	m_layerManager.SetHoverObject();
-	//m_layerManager.m_isEdittingObject = false;
-	//m_layerManager.SetEditObject();
-	//m_layerManager.UpdateEditObject();
-
-	m_layerManager.ReDraw();
-	Invalidate(FALSE);
+	// 가리키는 객체가 바뀌었거나, 생성 중인 객체가 커서를 따라다닐 때만 다시 그리기
+	bool isHoverChanged = m_layerManager.SetHoverObject();
+	if (isHoverChanged || m_uiState.isCreateObjectMode) m_layerManager.ReDraw();
 
 	return (pickingPos == glm::dvec3()) ? m_hitPoint : pickingPos;
+}
+
+// 편집할 객체 선택, 편집 중이던 변경사항이 있으면 먼저 확인. false면 클릭 처리 중단
+bool CSHPViewerStudyView::SelectEditObject(CPoint clientPos)
+{
+	EditObject& editObject = m_layerManager.m_editObject;
+	bool hasChanges = editObject.HasUnsavedEdit();
+
+	PickingObj(clientPos);
+	if (hasChanges && !editObject.IsEditTargetPicked()) {
+		if (FinishEdit(true)) m_panelRight.Show(false);
+		else { // 취소 -> 하던 편집 계속, 정보 패널도 편집 중인 객체로 되돌리기
+			editObject.RestoreEditTarget();
+			Layer* layer = m_layerManager.GetLayerById(m_layerManager.m_pickingLayerId);
+			if (layer) m_panelRight.SetPickingInfo(layer->m_dbfTable.PrintAttribute(m_layerManager.m_pickingObjectId));
+		}
+		m_layerManager.ReDraw();
+		return false; // 확인 창이 마우스 떼기를 가져가므로 드래그를 시작하지 않음
+	}
+	if (!editObject.IsEditTargetPicked()) editObject.SetIsEditting(false);
+
+	m_panelLeft.UpdatePickingInfo(m_hitPoint);
+	editObject.SetEditObject(m_layerManager.m_layers);
+	m_layerManager.ReDraw();
+	return true;
+}
+
+// 진행 중인 편집을 저장하거나 버리고 끝내기. 사용자가 취소하면 false
+bool CSHPViewerStudyView::FinishEdit(bool canCancel)
+{
+	EditObject& editObject = m_layerManager.m_editObject;
+	if (editObject.HasUnsavedEdit()) {
+		int result = AfxMessageBox(_T("편집 중인 객체에 저장하지 않은 변경사항이 있습니다.\n저장하시겠습니까?"), (canCancel ? MB_YESNOCANCEL : MB_YESNO) | MB_ICONWARNING);
+		if (result == IDCANCEL) return false;
+		if (result == IDYES) { editObject.SaveEditObject(m_layerManager.m_layers); return true; }
+	}
+	editObject.CancelEditObject();
+	return true;
+}
+
+// 객체 삭제 확인
+bool CSHPViewerStudyView::ConfirmDeleteObject()
+{
+	if (!m_layerManager.m_editObject.HasPickedObject()) return false;
+	return AfxMessageBox(_T("선택한 객체를 삭제하시겠습니까?"), MB_YESNO | MB_ICONWARNING) == IDYES;
 }
 #pragma endregion
 
@@ -384,6 +418,14 @@ void CSHPViewerStudyView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
 	switch (nChar)
 	{
+	case VK_ESCAPE: // 객체 생성 취소
+		if (m_uiState.isCreateObjectMode) {
+			m_uiState.isCreateObjectMode = false;
+			m_layerManager.m_editObject.CancelCreateObject();
+			m_layerManager.ReDraw();
+		}
+		break;
+
 	case 'W': m_keyState.keyW = true; break; // 로컬 이동
 	case 'A': m_keyState.keyA = true; break;
 	case 'S': m_keyState.keyS = true; break;
@@ -624,6 +666,24 @@ void CSHPViewerStudyView::OnFileOpenShp()
 	OpenFileCommon();
 }
 
+// 변경된 레이어 저장 (Ctrl+S, 레이어 저장 버튼)
+void CSHPViewerStudyView::OnFileSaveLayer()
+{
+	std::vector<int32_t> targets = m_layerManager.GetDirtyLayerIds(true); // 선택된 레이어 또는 보이는 레이어들
+	if (targets.empty()) { AfxMessageBox(_T("저장할 변경사항이 없습니다.")); return; }
+
+	CString msg;
+	msg.Format(_T("%d개 레이어에 저장되지 않은 변경사항이 있습니다.\n저장하시겠습니까?"), (int)targets.size());
+	if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+
+	int32_t failCount = 0;
+	for (int32_t id : targets) if (!m_layerManager.SaveLayer(id)) failCount++;
+
+	if (failCount == 0) { AfxMessageBox(_T("저장이 완료되었습니다.")); return; }
+	msg.Format(_T("%d개 레이어를 저장하지 못했습니다."), (int)failCount);
+	AfxMessageBox(msg, MB_ICONERROR);
+}
+
 // 폴더 선택 -> 안에 있는 shp 전부 읽기
 void CSHPViewerStudyView::OnFileOpenFolder()
 {
@@ -668,7 +728,8 @@ void CSHPViewerStudyView::OpenFileCommon()
 			layer->m_renderer = std::make_unique<Renderer>(m_hWnd, *layer, *layer->m_quadTree);
 	}
 
-	m_camera.Init(m_layerManager.m_layers.back()->m_boundingBox, m_uiSize.clientWidth - m_panelLeft.GetWidth() - m_panelRight.GetWidth(), m_uiSize.clientHeight);
+	m_camera.Init(m_layerManager.m_layers.back()->m_boundingBox, m_uiSize.clientWidth - m_uiSize.panelWidth, m_uiSize.clientHeight);
+	m_hitPoint = glm::dvec3(m_layerManager.m_layers.back()->m_boundingBox.GetCenter(), 0.0);
 	m_panelLeft.m_pageControl.RefreshLayerList(m_layerManager);
 	//m_layerManager.m_layers.back()->m_renderer = std::make_unique<Renderer>(m_hWnd, *m_layerManager.m_layers.back(), *m_layerManager.m_layers.back()->m_quadTree);
 	m_layerManager.ReDraw();

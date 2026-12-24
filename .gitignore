@@ -427,3 +427,6 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# SHP 데이터 (용량이 커서 제외)
+SHPViewerStudy/Resource/ShpFile/

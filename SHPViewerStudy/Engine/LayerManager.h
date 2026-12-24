@@ -34,6 +34,8 @@ public:
 
 	// Hover(연속 피킹) 전용 변수
 	bool m_isHovering = false;
+	int32_t m_hoverLayerId  = -1;
+	int32_t m_hoverObjectId = -1;
 	std::vector<Vertex>   m_hoverVertices;
 	std::vector<uint32_t> m_hoverPolygonIndices;
 	std::vector<uint32_t> m_hoverLineIndices;
@@ -78,7 +80,7 @@ public:
 	void SetDrawFrustum(bool isDrawed) { m_drawedFrustum = isDrawed; } // 프러스텀 그리기 토글
 	void ReOrderLayer(std::vector<LayerItemData>& items);
 
-	void SetHoverObject();
+	bool SetHoverObject(); // 호버 객체가 바뀌었으면 true
 
 	bool SaveLayer(int32_t layerId); // 레이어 저장
 	std::vector<int32_t> GetDirtyLayerIds(bool onlySelectedOrVisible) const; // 수정된(저장해야 하는) 레이어 아이디 반환

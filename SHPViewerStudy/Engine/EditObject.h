@@ -24,6 +24,9 @@ private:
 	DrawInfo m_transformPolygonInfo; // 편집하는 객체의 면   DrawInfo
 	DrawInfo m_transformLineInfo;    // 편집하는 객체의 라인 DrawInfo
 	glm::dvec3 m_editCenter;
+	int32_t m_editLayerId  = -1; // 편집 중인 객체 (커서가 가리키는 객체와 별개)
+	int32_t m_editObjectId = -1;
+	int32_t m_editNodeId   = -1;
 	std::vector<Vertex> m_editOriginalVertices;
 	std::vector<Vertex> m_editOriginalLineVertices;
 
@@ -45,6 +48,10 @@ public:
 	void Shutdown() { m_editOverlay.Shutdown(); m_createOverlay.Shutdown(); }
 	void DrawEditObject(GLint colorMultiplierLocation) { if (m_uiState->isEditObjectMode && m_isEdittingObject) m_editOverlay.Draw(colorMultiplierLocation); }
 	void SetIsEditting(bool value) { m_isEdittingObject = value; }
+	bool HasUnsavedEdit() const;     // 저장하지 않은 이동/회전/스케일이 있는지
+	bool HasPickedObject() const    { return *m_pickingLayerId != -1 && *m_pickingObjectId != -1; }
+	bool IsEditTargetPicked() const { return m_isEdittingObject && *m_pickingLayerId == m_editLayerId && *m_pickingObjectId == m_editObjectId; }
+	void RestoreEditTarget()        { *m_pickingLayerId = m_editLayerId; *m_pickingObjectId = m_editObjectId; *m_pickingNodeId = m_editNodeId; }
 
 	// 객체 편집
 	void SetEditObject(std::vector<std::unique_ptr<Layer>>& layers);
@@ -59,5 +66,6 @@ public:
 	void UpdateCreateObject(glm::dvec3 pickingPos);
 	void DrawCreateObject(GLint colorMultiplierLocation) { if (m_uiState->isCreateObjectMode) m_createOverlay.Draw(colorMultiplierLocation); }
 	void SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers);
+	void CancelCreateObject(); // 객체 생성 취소, 미리보기 정리
 	void DeleteObject(std::vector<std::unique_ptr<Layer>>& layers);
 };

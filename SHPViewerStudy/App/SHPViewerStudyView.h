@@ -89,6 +89,7 @@ protected:
 	afx_msg void OnDropFiles(HDROP hDropInfo); // 파일 끌어다 놓기
 	afx_msg void OnFileOpenFolder();           // 폴더 열기
 	afx_msg void OnFileOpenShp();	           // 파일 열기
+	afx_msg void OnFileSaveLayer();	           // 변경된 레이어 저장
 	DECLARE_MESSAGE_MAP()
 
 public:
@@ -105,6 +106,9 @@ public:
 	void OpenFileCommon();                         // 파일 열기 공통 (파일 연 이후 공통동작)
 	bool IsInUIPanel(const CPoint& mousePoint) const { return mousePoint.x < m_panelLeft.GetWidth() || mousePoint.x > m_uiSize.clientWidth - m_panelRight.GetWidth(); } // UI 마우스 이벤트가 3D 영역인지 판별
 	bool ConfirmSaveBeforeClose();
+	bool SelectEditObject(CPoint clientPos);       // 편집할 객체 선택
+	bool FinishEdit(bool canCancel);               // 진행 중인 편집 저장/버리기
+	bool ConfirmDeleteObject();                    // 객체 삭제 확인
 
 	// 테스트용
 	void TestTimeAboutAltitude(double altitude);   // 카메라 자동 이동 (동일 환경에서 디버그 데이터 수집)

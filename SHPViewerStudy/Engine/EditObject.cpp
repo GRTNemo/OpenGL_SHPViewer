@@ -31,6 +31,9 @@ void EditObject::SetEditObject(std::vector<std::unique_ptr<Layer>>& layers)
     if (!layer) return;
 
     m_isEdittingObject = true;
+    m_editLayerId      = *m_pickingLayerId;
+    m_editObjectId     = *m_pickingObjectId;
+    m_editNodeId       = *m_pickingNodeId;
 
     MeshManager* mesh      = layer->m_renderer->m_mesh.get();
     m_transformPolygonInfo = mesh->m_polygonDrawInfos[*m_pickingObjectId];
@@ -126,7 +129,9 @@ void EditObject::ScaleObject(glm::dvec3& scaleDelta)
 // 객체 편집 완료, 원본 데이터에 적용
 void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
 {
+    if (!m_isEdittingObject) return; // 편집 중인 객체가 없으면 저장할 것도 없음
     m_isEdittingObject = false;
+    RestoreEditTarget(); // 커서가 가리키는 객체가 아니라 편집하던 객체에 저장
 
     if (*m_pickingLayerId == -1 || *m_pickingObjectId == -1 || *m_pickingNodeId == -1)
         return;
@@ -219,6 +224,11 @@ void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
     *m_pickingNodeId = -1;
 }
 
+bool EditObject::HasUnsavedEdit() const
+{
+    return m_isEdittingObject && m_editTransform.GetMatrix() != glm::dmat4(1.0);
+}
+
 // 객체 편집 취소, 원본 데이터에 적용하지 않고 편집 모드 종료
 void EditObject::CancelEditObject()
 {
@@ -293,6 +303,8 @@ void EditObject::CreateObject(int32_t shape, std::vector<std::unique_ptr<Layer>>
 
 void EditObject::UpdateCreateObject(glm::dvec3 pickingPos)
 {
+    if (!std::isfinite(pickingPos.x) || !std::isfinite(pickingPos.y) || !std::isfinite(pickingPos.z)) return; // 하늘(nan)이면 이전 위치 유지
+
     glm::dvec3 delta = pickingPos - m_createCenter;
     m_createCenter   = pickingPos;
 
@@ -303,6 +315,16 @@ void EditObject::UpdateCreateObject(glm::dvec3 pickingPos)
     }
 
     m_createOverlay.UpdateVertices(m_createVertices);
+}
+
+// 객체 생성 취소, 미리보기만 비우기
+void EditObject::CancelCreateObject()
+{
+    m_createVertices.clear();
+    m_createPolygonIndices.clear();
+    m_createLineIndices.clear();
+    m_createOverlay.Upload(m_createVertices, m_createPolygonIndices, m_createLineIndices, GL_DYNAMIC_DRAW);
+    m_createLayerId = -1;
 }
 
 void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
@@ -372,12 +394,7 @@ void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
     targetLayer->m_renderer->m_mesh->BuildMesh();
     targetLayer->m_renderer->m_mesh->BuildFakeMeshes();
 
-    // 미리보기 정리
-    m_createVertices.clear();
-    m_createPolygonIndices.clear();
-    m_createLineIndices.clear();
-    m_createOverlay.Upload(m_createVertices, m_createPolygonIndices, m_createLineIndices, GL_DYNAMIC_DRAW);
-    m_createLayerId = -1;
+    CancelCreateObject(); // 미리보기 정리
 }
 
 void EditObject::DeleteObject(std::vector<std::unique_ptr<Layer>>& layers)

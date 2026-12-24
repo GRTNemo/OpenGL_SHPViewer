@@ -425,7 +425,8 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 		ShapeView shape;
 		for (uint32_t i = 0; i < file.Count(); i++) if (file.Read(i, shape)) mask.Fill(shape);
 	}
-	Elevation elevation;
+	auto loaded = std::make_shared<Elevation>();
+	Elevation& elevation = *loaded;
 	if (!options.elevation.empty() && !elevation.Load(options.elevation)) throw std::runtime_error("고도 파일을 읽을 수 없음: " + options.elevation.string());
 	if (!elevation.IsValid()) printf("  고도 파일이 없어 휴전선 부근의 빈 땅은 0m에 가깝게 저장됨\n");
 	mask.FillGaps();
@@ -445,10 +446,10 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 	timer.Print("삼각분할과 높이 격자");
 
 	// 휴전선 북쪽은 타일이 없어도 땅이므로 가장자리와 상위 줌이 0m로 꺼지지 않게 고도 파일의 높이를 사용
-	if (elevation.IsValid()) ground.outside = [&elevation](double x, double y, int32_t z) {
+	if (elevation.IsValid()) ground.outside = [loaded](double x, double y, int32_t z) { // 건물 단계에서도 부르므로 고도 자료를 함께 가지고 있음
 		glm::dvec2 p = Geo::TileToLonLat({ x, y }, z);
 		if (p.y < 37.3 || p.x < 124.0 || p.x > 129.5) return 0.0f;
-		float height = elevation.At(p.x, p.y);
+		float height = loaded->At(p.x, p.y);
 		return !World::IsSouthKorea(p.x, p.y) || (p.y > 37.9 && p.x < 128.4 && height > 10.0f) ? height : 0.0f;
 	};
 

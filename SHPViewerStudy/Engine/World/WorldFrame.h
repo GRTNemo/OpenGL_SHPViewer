@@ -67,7 +67,10 @@ namespace World
 		}
 		glm::dmat3 Axes(const glm::dvec3& lonLatHeight) const // 열: 동쪽, 북쪽, 위쪽
 		{
-			if (!isGlobe) return glm::dmat3(1.0);
+			if (!isGlobe) { // 평면 좌표의 북쪽과 실제 북쪽은 중앙 경선(127도)에서 멀수록 벌어짐 (부산에서 약 1.2도)
+				double angle = std::atan(std::tan((lonLatHeight.x - 127.0) * Geo::kDegToRad) * std::sin(lonLatHeight.y * Geo::kDegToRad)), c = std::cos(angle), s = std::sin(angle);
+				return glm::dmat3(glm::dvec3(c, s, 0.0), glm::dvec3(-s, c, 0.0), glm::dvec3(0.0, 0.0, 1.0));
+			}
 			double lon = lonLatHeight.x * Geo::kDegToRad;
 			glm::dvec3 east(-std::sin(lon), std::cos(lon), 0.0), up = Up(lonLatHeight);
 			return glm::dmat3(east, glm::cross(up, east), up);

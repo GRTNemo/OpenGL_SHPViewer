@@ -6,6 +6,8 @@ class RollingBall : public Content
 {
 	struct Ball { int32_t shape = 0, trail = 0; glm::dvec3 start{ 0.0 }, last{ 0.0 }; double length = 0.0, maxSpeed = 0.0; bool isRolling = true; };
 	static constexpr double kLon = 126.9780, kLat = 37.6586; // 북한산 백운대
+	static constexpr double kGround = 3500.0;                // 땅을 넣는 둘레 (m)
+	static constexpr size_t kMaxBalls = 1000;
 	std::vector<Ball> m_balls;
 	PhysicsQuality m_quality = PhysicsQuality::Game;
 	double m_messageAfter = 0.0;
@@ -14,13 +16,14 @@ class RollingBall : public Content
 	{
 		host.Items().Clear(); m_balls.clear();
 		host.GetPhysics().Start(host.Scene(), kLon, kLat, m_quality);
-		host.GetPhysics().AddGround(kLon, kLat, 2500.0);
+		host.GetPhysics().AddGround(kLon, kLat, kGround);
 		host.SetButtons({ L"꼭대기에서 굴리기", L"공 100개", m_quality == PhysicsQuality::Game ? L"정밀 계산으로" : L"빠른 계산으로" });
 		host.SetMessage(L"지도를 누르면 그 자리에 지름 6m 공을 떨어뜨립니다.");
 	}
 
 	void Drop(ContentHost& host, double lon, double lat, double height, bool hasTrail)
 	{
+		if (m_balls.size() >= kMaxBalls) return;
 		Ball ball;
 		World::Shape shape; shape.kind = World::ShapeKind::Sphere; shape.size = glm::vec3(6.0f); shape.lonLat = { lon, lat, height + 13.0 };
 		shape.color = m_balls.size() % 2 ? glm::vec4(0.95f, 0.45f, 0.15f, 1.0f) : glm::vec4(0.95f, 0.80f, 0.15f, 1.0f);
@@ -57,13 +60,14 @@ public:
 	void Update(ContentHost& host, double seconds) override
 	{
 		for (Ball& ball : m_balls) {
+			ball.isRolling = host.GetPhysics().IsMoving(ball.shape); // 멈춘 공도 다른 공에 맞으면 다시 구름
 			World::Shape* shape = ball.isRolling ? host.Items().GetShape(ball.shape) : nullptr;
 			if (!shape) continue;
 			glm::dvec3 place = shape->lonLat;
 			double step = ContentHost::Distance(glm::dvec2(ball.last), glm::dvec2(place));
 			ball.maxSpeed = (std::max)(ball.maxSpeed, static_cast<double>(glm::length(host.GetPhysics().Velocity(ball.shape))));
 			if (step > 4.0) { ball.length += step; ball.last = place; if (World::Line* trail = host.Items().GetLine(ball.trail)) trail->points.push_back(place); }
-			if (!host.GetPhysics().IsMoving(ball.shape)) ball.isRolling = false;
+			if (ContentHost::Distance({ kLon, kLat }, glm::dvec2(place)) > kGround - 50.0) { host.GetPhysics().Remove(ball.shape); ball.isRolling = false; } // 땅이 끝나는 곳에서 멈춤
 		}
 		m_messageAfter -= seconds;
 		if (m_balls.empty() || m_messageAfter > 0.0) return;

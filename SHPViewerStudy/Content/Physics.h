@@ -25,7 +25,7 @@ public:
 	void Stop();
 	bool IsRunning() const { return m_simulation != nullptr; }
 	int32_t AddGround(double lon, double lat, double radius, bool hasBuildings = true); // 이 둘레의 지형과 건물을 부딪히는 면으로 추가. 이미 넣은 타일은 건너뜀. 추가한 삼각형 수
-	void AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info);     // Items().Add로 만든 물체를 움직이게 함
+	bool AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info);     // Items().Add로 만든 물체를 움직이게 함. 물체가 너무 많으면(땅 포함 8192개) false
 	void Remove(int32_t shapeId);
 	void Push(int32_t shapeId, const glm::vec3& velocityChange);                        // (동, 북, 위) m/s 만큼 속도를 바꿈
 	glm::vec3 Velocity(int32_t shapeId) const;

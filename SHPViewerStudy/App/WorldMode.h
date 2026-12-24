@@ -25,6 +25,7 @@ public:
 	void OnCancel() { m_isLeftDown = m_isRightDown = false; } // 창을 바꾸는 등으로 마우스를 놓친 경우
 	bool IsDragging() const { return m_isLeftDown || m_isRightDown; }
 	void UpdateKeys(const KeyState& keys, double seconds);
+	const std::wstring& ShpFolder() const { return m_attributes.Folder(); }
 	void SetControl(CameraControl control); // 콘텐츠가 카메라 조작을 제한
 
 	std::function<void(const World::PickResult&)> onClick; // 끌지 않고 눌렀다 뗐을 때

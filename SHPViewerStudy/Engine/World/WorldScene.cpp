@@ -29,7 +29,7 @@ namespace World
 	{
 		auto check = [](const std::wstring& path) { // 쓸 수 있는 타일 파일이면 UTF-8 경로, 아니면 빈 글자
 			if (path.empty() || !std::filesystem::exists(path)) return std::string();
-			std::u8string utf8 = std::filesystem::path(path).u8string();
+			std::u8string utf8 = std::filesystem::absolute(path).u8string(); // 작업 폴더가 바뀌어도 찾을 수 있게 전체 경로로 기억
 			std::string text(reinterpret_cast<const char*>(utf8.data()), utf8.size());
 			if (HasTiles(text)) return text;
 			Log("타일 파일을 읽을 수 없음: " + text);
@@ -91,6 +91,17 @@ namespace World
 	}
 
 	void WorldScene::Shutdown()
+	void WorldScene::ReloadBuildings()
+	{
+		if (!m_isReady) return;
+		Select({});
+		m_buildingQueue.Stop();
+		for (auto& [id, entry] : m_buildings) { glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); }
+		m_buildings.clear(); m_buildingBytes = 0;
+		m_buildingQueue.Start(3, [this] { return MakeBuildingLoader(m_tileFile); });
+		Redraw();
+	}
+
 	{
 		if (!m_isReady) return;
 		m_isReady = false;
@@ -118,13 +129,14 @@ namespace World
 			m_frame.isGlobe = m_settings.isGlobe;
 			m_patches.clear();
 			m_visibleBuildings.clear(); m_visibleTerrain.clear();
-			if (!m_frame.isGlobe && (m_camera.lon < 113.0 || m_camera.lon > 145.0 || m_camera.lat < 23.0 || m_camera.lat > 48.0)) { // 평면 지도는 한국 둘레만 있으므로 밖이면 한국으로
+			bool isOutside = m_camera.lon < 113.0 || m_camera.lon > 145.0 || m_camera.lat < 23.0 || m_camera.lat > 48.0;
+			if (!m_frame.isGlobe && isOutside) { // 평면 지도는 한국 둘레만 있으므로 밖이면 한국으로
 				m_camera.lon = 127.8; m_camera.lat = 36.0; m_camera.height = 900000.0; m_camera.heading = m_camera.tilt = 0.0;
 			}
-			if (!m_frame.isGlobe) m_camera.height = (std::min)(m_camera.height, 2.0e6);
-			m_camera.Update(m_frame);
 		}
 		Redraw();
+		if (!m_frame.isGlobe) m_camera.height = (std::min)(m_camera.height, 2.0e6);
+		m_camera.Update(m_frame);
 	}
 
 	// 한 변이 1, 2, 4 ... 64칸인 격자와 옆 타일과의 틈을 가리는 치마
@@ -398,7 +410,7 @@ namespace World
 		const float range = static_cast<float>(m_settings.detail);
 		if (key.z == kBuildingMinZoom && distance > kBuildingRange[key.z - kBuildingMinZoom] * range) return true;
 
-		if (key.z < kBuildingMaxZoom && distance < kBuildingRange[key.z + 1 - kBuildingMinZoom] * range) {
+		if (key.z < (std::min)(kBuildingMaxZoom, m_settings.maxZoom) && distance < kBuildingRange[key.z + 1 - kBuildingMinZoom] * range) {
 			size_t mark = nodes.size();
 			bool isComplete = true;
 			for (int32_t i = 0; i < 4; i++) isComplete &= CollectBuilding(key.Child(i), volume, nodes, isRequesting);
@@ -477,7 +489,8 @@ namespace World
 		for (Pole& pole : m_poles) {
 			const double side = &pole == m_poles ? 1.0 : -1.0;
 			glm::dvec3 closest(m_camera.lon, side * (std::max)(side * m_camera.lat, 85.05), 3000.0);
-			pole.isVisible = m_frame.isGlobe && pole.indexCount && !IsBeyondHorizon(m_frame.ToWorld(closest));
+			const bool isInArea = side > 0.0 ? m_settings.area.w > 85.05 : m_settings.area.y < -85.05;
+			pole.isVisible = m_frame.isGlobe && pole.indexCount && isInArea && !IsBeyondHorizon(m_frame.ToWorld(closest));
 			if (!pole.isVisible) continue;
 			closest.z = 0.0;
 			double distance = glm::length(m_frame.ToWorld(closest) - m_camera.eye);

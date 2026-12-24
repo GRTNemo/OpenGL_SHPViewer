@@ -14,7 +14,7 @@ struct WorldPageCallbacks
 class CWorldPage : public CWnd
 {
 public:
-    enum Control { Satellite = 5000, ShowMap, ShowBuilding, ShowShadow, Globe, Hour, Info, HourText };
+    enum Control { Satellite = 5000, ShowMap, ShowBuilding, ShowShadow, Globe, Hour, Info, HourText, Rebuild };
 
     bool Create(CWnd* parent, UINT id);
     void CreateTabControls();
@@ -22,10 +22,11 @@ public:
     void SetCallbacks(const WorldPageCallbacks& callback) { m_callback = callback; }
     void SetValue(Control id, int32_t value); // 화면 상태를 버튼에 반영
     void SetInfo(const CString& text);        // 아래쪽 안내문
+    void SetRebuilding(bool isRunning);       // 건물을 다시 만드는 동안 단추를 막음
 
 private:
     WorldPageCallbacks m_callback;
-    CButton m_buttons[5];
+    CButton m_buttons[5], m_buttonRebuild;
     CStatic m_staticHour, m_staticInfo;
     CSliderCtrl m_sliderHour;
     CFont   m_fontSmall;
@@ -33,6 +34,7 @@ private:
 
     void UpdateHourText();
     afx_msg void OnButton(UINT id);
+    afx_msg void OnRebuild();
     afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
     DECLARE_MESSAGE_MAP()
 };

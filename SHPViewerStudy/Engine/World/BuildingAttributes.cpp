@@ -17,7 +17,10 @@ namespace World
 	void BuildingAttributes::Initialize(const std::string& utf8TileFile, const std::wstring& shpFolder)
 	{
 		std::error_code error;
-		if (!shpFolder.empty() && std::filesystem::exists(shpFolder, error)) m_folder = shpFolder;
+		if (!shpFolder.empty() && std::filesystem::exists(shpFolder, error)) { // 끝의 \는 떼어 냄. 변환기에 넘길 때 따옴표를 망가뜨림
+			m_folder = std::filesystem::absolute(shpFolder, error).wstring();
+			while (m_folder.size() > 3 && (m_folder.back() == L'\\' || m_folder.back() == L'/')) m_folder.pop_back();
+		}
 		else { // 설정이 없으면 위쪽 폴더에서 "SHP 파일/shp"를 찾음
 			for (std::filesystem::path dir = std::filesystem::current_path(error); ; dir = dir.parent_path()) {
 				if (std::filesystem::exists(dir / L"SHP 파일" / L"shp", error)) { m_folder = (dir / L"SHP 파일" / L"shp").wstring(); break; }
@@ -25,7 +28,7 @@ namespace World
 			}
 		}
 		sqlite3* db = nullptr; sqlite3_stmt* select = nullptr;
-		if (sqlite3_open_v2(utf8TileFile.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id, path FROM source WHERE id < 100", -1, &select, nullptr) == SQLITE_OK) {
+		if (sqlite3_open_v2(utf8TileFile.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_busy_timeout(db, 5000) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id, path FROM source WHERE id < 100", -1, &select, nullptr) == SQLITE_OK) {
 			while (sqlite3_step(select) == SQLITE_ROW) {
 				size_t id = static_cast<size_t>(sqlite3_column_int(select, 0));
 				if (m_sources.size() <= id) m_sources.resize(id + 1);

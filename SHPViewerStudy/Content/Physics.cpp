@@ -72,20 +72,23 @@ struct Physics::Simulation
 	glm::vec3 ToLocal(const glm::dvec3& ecef) const { return glm::vec3(glm::transpose(axes) * (ecef - origin)); }
 
 	std::string tileFile, worldFile;
-	std::set<int64_t> groundTiles;
+	std::set<int64_t> groundTiles, buildingTiles; // 이미 넣은 타일
+	bool isErrorLogged = false;
 	std::map<int32_t, JPH::BodyID> bodies; // 물체 번호 -> Jolt 번호
 	struct Mesh { JPH::VertexList vertices; JPH::IndexedTriangleList triangles; };
 
 	void AddTriangle(Mesh& mesh, uint32_t a, uint32_t b, uint32_t c) const { mesh.triangles.push_back(JPH::IndexedTriangle(a, b, c, 0)); }
 
-	Mesh MakeTerrain(const World::TileKey& key, const World::TerrainData* data) const
+	// data: 이 타일이나, 자료가 없어 대신 쓰는 상위 타일(source)의 높이. 없으면 바다
+	Mesh MakeTerrain(const World::TileKey& key, const World::TerrainData* data, const World::TileKey& source) const
 	{
 		const int32_t skip = quality == PhysicsQuality::Precise ? 1 : 2, count = (World::kGridSize - 1) / skip + 1;
 		const World::TilePatch patch = globe.MakePatch(key);
 		Mesh mesh;
+		const double part = std::ldexp(1.0, source.z - key.z), left = key.x * part - source.x, top = key.y * part - source.y;
 		mesh.vertices.reserve(static_cast<size_t>(count) * count);
 		for (int32_t row = 0; row < count; row++) for (int32_t column = 0; column < count; column++) {
-			float height = data ? data->tile.Height(column * skip, row * skip) : 0.0f;
+			float height = data ? World::InterpolateHeight(data->tile, left + part * column / (count - 1), top + part * row / (count - 1)) : 0.0f;
 			glm::vec3 p = ToLocal(patch.origin + glm::dvec3(patch.At(static_cast<float>(column) / (count - 1), static_cast<float>(row) / (count - 1), height)));
 			mesh.vertices.push_back(JPH::Float3(p.x, p.y, p.z));
 		}
@@ -158,10 +161,12 @@ int32_t Physics::AddGround(double lon, double lat, double radius, bool hasBuildi
 	Simulation& s = *m_simulation;
 	const glm::dvec2 center = Geo::LonLatToTile({ lon, lat }, World::kTerrainMaxZoom);
 	const double tileMeters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(lat * Geo::kDegToRad) / std::ldexp(1.0, World::kTerrainMaxZoom), reach = radius / tileMeters;
-	std::vector<World::TileKey> keys;
+	struct Work { World::TileKey key; bool isGround, isBuilding; };
+	std::vector<Work> works;
 	for (int32_t y = static_cast<int32_t>(std::floor(center.y - reach)); y <= center.y + reach; y++) for (int32_t x = static_cast<int32_t>(std::floor(center.x - reach)); x <= center.x + reach; x++) {
 		World::TileKey key{ World::kTerrainMaxZoom, x, y };
-		if (s.groundTiles.insert(key.Id()).second) keys.push_back(key);
+		bool isGround = s.groundTiles.insert(key.Id()).second, isBuilding = hasBuildings && s.buildingTiles.insert(key.Id()).second;
+		if (isGround || isBuilding) works.push_back({ key, isGround, isBuilding });
 	}
 	// 타일을 나눠 읽고 충돌 면을 만드는 일은 여러 스레드에서, 추가는 여기서
 	struct Result { std::vector<JPH::ShapeRefC> shapes; int32_t triangles = 0; };
@@ -170,10 +175,16 @@ int32_t Physics::AddGround(double lon, double lat, double radius, bool hasBuildi
 		Result result;
 		auto loadTerrain = World::MakeTerrainLoader(s.tileFile, s.worldFile);
 		auto loadBuilding = World::MakeBuildingLoader(s.tileFile);
-		for (size_t i = next++; i < keys.size(); i = next++) {
-			auto terrain = loadTerrain(keys[i]); // 없으면 바다 (0m 평면)
-			std::vector<Simulation::Mesh> meshes; meshes.push_back(s.MakeTerrain(keys[i], terrain.get()));
-			if (hasBuildings) if (auto buildings = loadBuilding(keys[i])) meshes.push_back(s.MakeBuildings(keys[i], *buildings));
+		for (size_t i = next++; i < works.size(); i = next++) {
+			const World::TileKey key = works[i].key;
+			std::vector<Simulation::Mesh> meshes;
+			if (works[i].isGround) {
+				World::TileKey source = key;
+				auto terrain = loadTerrain(source);
+				while (!terrain && source.z > 0 && !World::IsSeaTile(source, !s.worldFile.empty())) { source = source.Parent(); terrain = loadTerrain(source); } // 화면처럼 자료가 있는 상위 타일을 씀
+				meshes.push_back(s.MakeTerrain(key, terrain.get(), source));
+			}
+			if (works[i].isBuilding) if (auto buildings = loadBuilding(key)) meshes.push_back(s.MakeBuildings(key, *buildings));
 			for (Simulation::Mesh& mesh : meshes) {
 				result.triangles += static_cast<int32_t>(mesh.triangles.size());
 				if (JPH::ShapeRefC shape = Simulation::MakeShape(std::move(mesh))) result.shapes.push_back(shape);
@@ -199,10 +210,11 @@ int32_t Physics::AddGround(double lon, double lat, double radius, bool hasBuildi
 	return triangles;
 }
 
-void Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info)
+bool Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info)
 {
-	if (!m_simulation) return;
+	if (!m_simulation) return false;
 	Simulation& s = *m_simulation;
+	Remove(shapeId); // 같은 물체를 다시 넣으면 새로 만듦
 	JPH::ShapeRefC body;
 	const glm::vec3 half = shape.size * 0.5f;
 	JPH::Quat turn(shape.rotation.x, shape.rotation.y, shape.rotation.z, shape.rotation.w);
@@ -219,7 +231,9 @@ void Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo
 	settings.mMotionQuality = s.quality == PhysicsQuality::Precise ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
 	if (!info.isFixed) { settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia; settings.mMassPropertiesOverride.mMass = info.mass; }
 	JPH::BodyID id = s.system.GetBodyInterface().CreateAndAddBody(settings, info.isFixed ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-	if (!id.IsInvalid()) s.bodies[shapeId] = id;
+	if (id.IsInvalid()) return false;
+	s.bodies[shapeId] = id;
+	return true;
 }
 
 void Physics::Remove(int32_t shapeId)
@@ -259,16 +273,20 @@ void Physics::Update(double seconds, World::Objects& objects)
 	Simulation& s = *m_simulation;
 	if (!s.system.GetNumActiveBodies(JPH::EBodyType::RigidBody)) return;
 	auto start = std::chrono::steady_clock::now();
-	for (s.remaining += seconds; s.remaining >= s.step; s.remaining -= s.step) s.system.Update(static_cast<float>(s.step), 1, &s.memory, &s.jobs); // 화면이 느려져도 계산 간격은 일정하게
+	for (s.remaining += seconds; s.remaining >= s.step; s.remaining -= s.step) { // 화면이 느려져도 계산 간격은 일정하게
+		JPH::EPhysicsUpdateError error = s.system.Update(static_cast<float>(s.step), 1, &s.memory, &s.jobs);
+		if (error != JPH::EPhysicsUpdateError::None && !s.isErrorLogged) { s.isErrorLogged = true; World::Log("물리: 한꺼번에 맞닿은 물체가 너무 많아 일부 충돌을 계산하지 못함"); }
+	}
 	lastMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
-	const JPH::BodyInterface& bodies = s.system.GetBodyInterface();
+	JPH::BodyInterface& bodies = s.system.GetBodyInterface();
 	for (const auto& [shapeId, id] : s.bodies) {
 		if (!bodies.IsActive(id)) continue;
 		World::Shape* shape = objects.GetShape(shapeId);
 		if (!shape) continue;
 		JPH::RVec3 place; JPH::Quat turn;
 		bodies.GetPositionAndRotation(id, place, turn);
+		if (place.GetZ() < -1000.0f) { bodies.DeactivateBody(id); continue; } // 땅이 없는 곳으로 떨어진 물체는 멈춤
 		if (shape->kind == World::ShapeKind::Cylinder) turn = turn * JPH::Quat::sRotation(JPH::Vec3::sAxisX(), -JPH::JPH_PI * 0.5f);
 		shape->lonLat = s.globe.ToLonLat(s.origin + s.axes * glm::dvec3(ToGlm(JPH::Vec3(place))));
 		shape->rotation = glm::quat(turn.GetW(), turn.GetX(), turn.GetY(), turn.GetZ());

@@ -13,6 +13,7 @@ namespace World
 		void Initialize(const std::string& utf8TileFile, const std::wstring& shpFolder);
 		std::vector<std::pair<std::wstring, std::wstring>> Read(const BuildingRecord& record) const;
 		bool HasSource() const { return !m_folder.empty(); }
+		const std::wstring& Folder() const { return m_folder; }
 	private:
 		std::wstring m_folder;                 // 원본 SHP 폴더
 		std::vector<std::wstring> m_sources;   // sourceId -> 폴더 기준 상대 경로

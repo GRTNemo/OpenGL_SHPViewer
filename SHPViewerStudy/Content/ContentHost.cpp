@@ -14,12 +14,14 @@ RegisterContent::RegisterContent(const wchar_t* name, const wchar_t* description
 World::WorldScene&    ContentHost::Scene()    { return m_world.Scene(); }
 World::WorldSettings& ContentHost::Settings() { return m_world.Scene().Settings(); }
 World::Objects&       ContentHost::Items()    { return m_world.Scene().Items(); }
+float ContentHost::GroundHeight(double lon, double lat) { return std::abs(lat) > 85.05 ? Scene().GroundHeight(lon, lat) : Scene().Heights().Height(lon, lat); }
 void ContentHost::SetControl(CameraControl control) { m_world.SetControl(control); }
 void ContentHost::SetMessage(const std::wstring& text) { if (onMessage) onMessage(text); }
 void ContentHost::SetButtons(const std::vector<std::wstring>& names) { if (onButtons) onButtons(names); }
 
 bool ContentHost::Run(size_t index)
 {
+	if (m_callDepth > 0) return false; // 콘텐츠 안에서 다른 콘텐츠를 시작할 수 없음
 	Stop();
 	if (index >= ContentList().size()) return false;
 	const World::WorldCamera& camera = Scene().Camera();
@@ -27,15 +29,34 @@ bool ContentHost::Run(size_t index)
 	m_savedSettings = Settings();
 	SetMessage(ContentList()[index].description);
 	m_content = ContentList()[index].make();
-	m_content->Start(*this);
-	Scene().ApplySettings();
-	return true;
+	Call([this] { m_content->Start(*this); Scene().ApplySettings(); });
+	return IsRunning();
 }
+
+// 콘텐츠의 함수를 부름. 그 안에서 Stop을 부르면 함수가 끝난 뒤에 끝냄 (실행 중인 콘텐츠를 지우지 않기 위해)
+void ContentHost::Call(const std::function<void()>& work)
+{
+	m_callDepth++;
+	work();
+	m_callDepth--;
+	if (m_callDepth == 0 && m_isStopRequested) Stop();
+}
+
+bool ContentHost::OnClick(const World::PickResult& pick)
+{
+	bool isUsed = false;
+	if (m_content) Call([&] { isUsed = m_content->OnClick(*this, pick); });
+	return isUsed;
+}
+
+void ContentHost::OnButton(int32_t index) { if (m_content) Call([&] { m_content->OnButton(*this, index); }); }
 
 void ContentHost::Stop()
 {
 	if (!m_content) return;
-	m_content->Stop(*this);
+	if (m_callDepth > 0) { m_isStopRequested = true; return; }
+	m_callDepth++; m_content->Stop(*this); m_callDepth--;
+	m_isStopRequested = false;
 	m_content.reset();
 	m_flight = Flight();
 	m_physics.Stop();
@@ -48,6 +69,7 @@ void ContentHost::Stop()
 	Scene().ApplySettings();
 	SetButtons({});
 	SetMessage(L"");
+	if (onStop) onStop();
 }
 
 void ContentHost::Update(double seconds)
@@ -59,12 +81,13 @@ void ContentHost::Update(double seconds)
 		double t = m_flight.seconds > 0.0 ? (std::min)(m_flight.elapsed / m_flight.seconds, 1.0) : 1.0, s = t * t * (3.0 - 2.0 * t);
 		const Pose& a = m_flight.from; const Pose& b = m_flight.to;
 		auto mix = [s](double x, double y) { return x + (y - x) * s; };
-		Pose pose{ mix(a.lon, b.lon), mix(a.lat, b.lat), std::exp(mix(std::log(a.height + 500.0), std::log(b.height + 500.0))) - 500.0 + m_flight.hop * std::sin(Geo::kPi * s), a.heading + std::remainder(b.heading - a.heading, 360.0) * s, mix(a.tilt, b.tilt) };
+		Pose pose{ a.lon + std::remainder(b.lon - a.lon, 360.0) * s, mix(a.lat, b.lat), std::exp(mix(std::log(a.height + 500.0), std::log(b.height + 500.0))) - 500.0 + m_flight.hop * std::sin(Geo::kPi * s), a.heading + std::remainder(b.heading - a.heading, 360.0) * s, mix(a.tilt, b.tilt) };
 		Apply(t < 1.0 ? pose : b);
-		if (t >= 1.0) { m_flight.isActive = false; if (auto arrived = std::move(m_flight.onArrive)) arrived(); }
+		if (t >= 1.0) { m_flight.isActive = false; if (auto arrived = std::move(m_flight.onArrive)) Call(arrived); }
 	}
+	if (!m_content) return;
 	m_physics.Update(seconds, Items());
-	if (m_content) m_content->Update(*this, seconds);
+	Call([&] { m_content->Update(*this, seconds); });
 }
 
 void ContentHost::Apply(const Pose& pose)
@@ -102,7 +125,7 @@ void ContentHost::FlyTo(double lon, double lat, double height, double heading, d
 	m_flight.seconds = seconds; m_flight.elapsed = 0.0; m_flight.isActive = true;
 	m_flight.hop = (std::max)(0.0, Distance({ camera.lon, camera.lat }, { lon, lat }) * 0.4 - (std::max)(camera.height, height)); // 멀리 갈 때는 높이 올라갔다 내려옴
 	m_flight.onArrive = std::move(onArrive);
-	if (seconds <= 0.0) { m_flight.isActive = false; Apply(m_flight.to); if (auto arrived = std::move(m_flight.onArrive)) arrived(); }
+	if (seconds <= 0.0) { m_flight.isActive = false; Apply(m_flight.to); if (auto arrived = std::move(m_flight.onArrive)) Call(arrived); }
 }
 
 void ContentHost::FlyAround(double lon, double lat, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive)
@@ -142,7 +165,8 @@ glm::dvec2 ContentHost::MoveTo(const glm::dvec2& from, double azimuth, double di
 	for (int32_t i = 0; i < 3; i++) { // 구로 어림한 거리를 타원체 거리에 맞춤
 		double error = distance / (std::max)(Distance(from, to), 1e-6);
 		if (std::abs(error - 1.0) < 1e-9) break;
-		to = from + (to - from) * error;
+		to = from + glm::dvec2(std::remainder(to.x - from.x, 360.0), to.y - from.y) * error;
+		to.x = std::remainder(to.x, 360.0);
 	}
 	return to;
 }

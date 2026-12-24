@@ -76,6 +76,7 @@ namespace World
 		void Select(const PickResult& pick);                    // 고른 건물 강조
 		const std::string& TileFile() const { return m_tileFile; }
 		const std::string& WorldFile() const { return m_worldFile; }
+		void ReloadBuildings(); // 타일 파일의 건물이 바뀌었을 때 다시 읽음
 
 	private:
 		struct TerrainEntry  { std::unique_ptr<TerrainData> data; GLuint heights = 0, normals = 0; uint64_t used = 0; };

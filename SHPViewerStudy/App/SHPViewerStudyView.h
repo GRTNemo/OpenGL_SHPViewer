@@ -123,6 +123,10 @@ public:
 	void OnWorldControl(int32_t id, int32_t value); // 3D 지도 탭의 버튼·슬라이더
 	void UpdateWorldInfo(float fps);  // 3D 지도 탭 안내문
 	void RenderWorld();
+	void UpdateWorldPage();
+	void StartRebuild();              // 화면 가운데 부근의 건물 타일을 원본 SHP에서 다시 만듦
+	void CheckRebuild();
+	HANDLE m_converter = nullptr;     // 실행 중인 변환 프로그램
 	void StartContent(int32_t index); // 콘텐츠 시작, 음수면 끝내기
 	void ShowPickedInfo(const World::PickResult& pick);
 	void StartInspect(); // 명령줄에 /inspect가 있으면 검사 모드 시작

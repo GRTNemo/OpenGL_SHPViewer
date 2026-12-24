@@ -16,10 +16,10 @@ SHP 파일을 열어 보고 편집하는 프로그램에 전국 3D 지도(평면
 저장소에는 코드만 있습니다. SHP, 변환한 타일, 인증키는 올리지 않으므로 따로 준비해야 합니다.
 
 1. Visual Studio(C++ 데스크톱 개발, MFC, 도구 집합 v145)와 [vcpkg](https://github.com/microsoft/vcpkg)를 설치합니다.
-2. 라이브러리를 설치합니다. Release는 정적 런타임(`/MT`)을 쓰므로 Jolt와 meshoptimizer는 `x64-windows-static`도 필요합니다.
+2. 라이브러리를 설치합니다. Release는 정적 런타임(`/MT`)을 쓰므로 Jolt는 `x64-windows-static`도 필요합니다.
    ```
-   vcpkg install angle proj sqlite3 zlib joltphysics meshoptimizer --triplet x64-windows
-   vcpkg install joltphysics meshoptimizer --triplet x64-windows-static
+   vcpkg install angle proj sqlite3 zlib joltphysics --triplet x64-windows
+   vcpkg install joltphysics --triplet x64-windows-static
    ```
 3. 헤더만 있는 라이브러리 [glm](https://github.com/g-truc/glm)과 [CDT](https://github.com/artem-ogre/CDT)를 `installed/x64-windows/include`의 `glm`, `CDT` 폴더에 복사합니다.
 4. `SHPViewerStudy.vcxproj`와 `TileConverter.vcxproj`에 적힌 vcpkg 경로(`C:\Users\egis\dev\vcpkg`)를 자기 PC의 경로로 바꿉니다.

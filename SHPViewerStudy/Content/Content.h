@@ -48,7 +48,7 @@ public:
 	void FlyTo(double lon, double lat, double height, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // height: 해발(m), tilt: 0 아래 ~ 90 수평
 	void FlyAround(double lon, double lat, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // 그 지점을 distance만큼 떨어져서 바라봄
 	void SetControl(CameraControl control);
-	float GroundHeight(double lon, double lat) { return Scene().Heights().Height(lon, lat); } // 가장 자세한 지형으로 계산한 땅 높이
+	float GroundHeight(double lon, double lat); // 가장 자세한 지형으로 계산한 땅 높이
 
 	// ---- 거리와 방위 (타원체 기준) ----
 	static double Distance(const glm::dvec2& from, const glm::dvec2& to);                  // 두 경위도 사이의 땅 위 거리(m)
@@ -66,21 +66,25 @@ public:
 
 	// ---- 프로그램이 부르는 부분 ----
 	bool Run(size_t index);
-	void Stop();
+	void Stop();                                                      // 콘텐츠가 스스로 끝낼 때도 부름
 	bool IsRunning() const { return m_content != nullptr; }
 	void Update(double seconds);
-	bool OnClick(const World::PickResult& pick) { return m_content && m_content->OnClick(*this, pick); }
-	void OnButton(int32_t index) { if (m_content) m_content->OnButton(*this, index); }
+	bool OnClick(const World::PickResult& pick);
+	void OnButton(int32_t index);
 	std::function<void(const std::wstring&)> onMessage;
 	std::function<void(const std::vector<std::wstring>&)> onButtons;
+	std::function<void()> onStop;                                     // 콘텐츠가 끝나 설정을 되돌린 뒤
 
 private:
 	struct Pose { double lon, lat, height, heading, tilt; };
 	struct Flight { Pose from, to; double seconds = 0.0, elapsed = 0.0, hop = 0.0; std::function<void()> onArrive; bool isActive = false; };
 	void Apply(const Pose& pose);
+	void Call(const std::function<void()>& work);
 
 	WorldMode& m_world;
 	std::unique_ptr<Content> m_content;
+	int32_t m_callDepth = 0;          // 콘텐츠의 함수가 실행되는 중이면 0보다 큼
+	bool    m_isStopRequested = false;
 	Physics m_physics;
 	Flight  m_flight;
 	World::WorldSettings m_savedSettings;

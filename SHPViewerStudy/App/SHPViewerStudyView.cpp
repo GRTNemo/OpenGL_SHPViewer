@@ -187,6 +187,7 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 		m_panelLeft.m_pageContent.SetMessage(text);
 		if (m_inspect.IsActive()) World::Log("content: " + std::string(CW2A(text.c_str(), CP_UTF8)));
 	};
+	m_content.onStop = [this] { m_panelLeft.m_pageContent.SetRunning(false); if (m_world.IsReady()) UpdateWorldPage(); };
 	m_content.onButtons = [this](const std::vector<std::wstring>& names) { m_panelLeft.m_pageContent.SetButtons(names); };
 	std::vector<std::wstring> names;
 	for (const ContentInfo& info : ContentList()) names.push_back(info.name);
@@ -205,6 +206,8 @@ void CSHPViewerStudyView::OnSize(UINT nType, int clientWidth, int clientHeight)
 // WM_DESTROY 시 호출
 void CSHPViewerStudyView::OnDestroy()
 {
+	if (m_converter) CloseHandle(m_converter); // 변환은 끝까지 진행됨
+	m_content.onStop = nullptr; // 창이 없어지는 중이라 화면을 고칠 필요가 없음
 	KillTimer(1); // SetTimer로 생성한 타이머(현재 OnTimer 반복 실행 중) 제거
 	m_content.Stop();
 	m_world.Shutdown(); // GL 컨텍스트가 살아 있을 때 먼저 정리
@@ -226,6 +229,7 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	std::chrono::duration<float>          deltaTime   = currentTime - m_lastTime;
 	m_lastTime        = currentTime;
 	m_deltaTimeStack += deltaTime.count();
+	CheckRebuild();
 	m_frameCount++;
 
 	
@@ -702,7 +706,15 @@ void CSHPViewerStudyView::SetWorldMode(bool isWorld)
 	m_keyState = KeyState();
 	m_panelRight.Show(false);
 	UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight);
+	if (CFrameWnd* frame = GetParentFrame()) frame->SetMessageText(!isWorld && m_layerManager.m_layers.empty() ? _T("편집할 SHP 파일을 열어 주세요 (Ctrl+O)") : _T("준비"));
 	if (!isWorld) { StartContent(-1); m_layerManager.ReDraw(); return; }
+	UpdateWorldPage();
+	m_world.Scene().Redraw();
+}
+
+// 지도 설정을 "3D 지도" 탭의 단추에 반영
+void CSHPViewerStudyView::UpdateWorldPage()
+{
 	const World::WorldSettings& settings = m_world.Scene().Settings();
 	CWorldPage& page = m_panelLeft.m_pageWorld;
 	page.SetValue(CWorldPage::Satellite,    settings.mapStyle == World::MapStyle::Satellite);
@@ -711,7 +723,6 @@ void CSHPViewerStudyView::SetWorldMode(bool isWorld)
 	page.SetValue(CWorldPage::ShowShadow,   settings.isShowShadow);
 	page.SetValue(CWorldPage::Globe,        settings.isGlobe);
 	page.SetValue(CWorldPage::Hour,         static_cast<int32_t>(std::lround(settings.hour * 6.0)));
-	m_world.Scene().Redraw();
 }
 
 void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
@@ -725,14 +736,48 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 	case CWorldPage::ShowShadow:   settings.isShowShadow   = value != 0; break;
 	case CWorldPage::Globe:        settings.isGlobe        = value != 0; break;
 	case CWorldPage::Hour:         settings.hour           = value / 6.0; break;
+	case CWorldPage::Rebuild:      StartRebuild(); return;
 	}
 	m_world.Scene().ApplySettings();
+}
+
+// 편집 화면에서 고쳐 저장한 건물을 3D 지도에 반영한다. 변환은 TileConverter가 따로 실행되어 처리하므로 그동안 지도를 계속 쓸 수 있다
+void CSHPViewerStudyView::StartRebuild()
+{
+	if (m_converter) return;
+	wchar_t module[MAX_PATH]; GetModuleFileNameW(nullptr, module, MAX_PATH);
+	std::filesystem::path program = std::filesystem::path(module).replace_filename(L"TileConverter.exe");
+	std::error_code error;
+	if (!std::filesystem::exists(program, error)) { AfxMessageBox(_T("TileConverter.exe가 없습니다. 솔루션 전체를 빌드하세요.")); return; }
+	if (m_world.ShpFolder().empty()) { AfxMessageBox(_T("원본 SHP 폴더를 찾지 못했습니다. config.ini의 ShpFolder를 확인하세요.")); return; }
+	World::PickResult pick = m_world.Scene().Pick(0.0, 0.0);
+	const World::WorldCamera& camera = m_world.Scene().Camera();
+	glm::dvec2 place = pick.isHit ? glm::dvec2(pick.lonLat) : glm::dvec2(camera.lon, camera.lat);
+	std::wstring tiles(CA2W(m_world.Scene().TileFile().c_str(), CP_UTF8));
+	CString command;
+	command.Format(L"\"%s\" \"%s\" \"%s\" --update --threads 6 --box %.6f %.6f %.6f %.6f", program.c_str(), m_world.ShpFolder().c_str(), std::filesystem::absolute(tiles, error).c_str(), place.x - 0.01, place.y - 0.01, place.x + 0.01, place.y + 0.01);
+	STARTUPINFOW startup{ sizeof(startup) }; PROCESS_INFORMATION process{};
+	if (!CreateProcessW(nullptr, command.GetBuffer(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) { AfxMessageBox(_T("TileConverter.exe를 실행하지 못했습니다.")); return; }
+	CloseHandle(process.hThread);
+	m_converter = process.hProcess;
+	m_panelLeft.m_pageWorld.SetRebuilding(true);
+}
+
+void CSHPViewerStudyView::CheckRebuild()
+{
+	if (!m_converter || WaitForSingleObject(m_converter, 0) != WAIT_OBJECT_0) return;
+	DWORD code = 1; GetExitCodeProcess(m_converter, &code);
+	CloseHandle(m_converter); m_converter = nullptr;
+	m_panelLeft.m_pageWorld.SetRebuilding(false);
+	if (code == 0) m_world.Scene().ReloadBuildings();
+	else AfxMessageBox(_T("건물을 갱신하지 못했습니다. 건물을 지운 파일은 전체를 다시 변환해야 합니다. 3D 지도는 바뀌지 않았습니다."));
 }
 
 void CSHPViewerStudyView::StartContent(int32_t index)
 {
 	if (index < 0) m_content.Stop();
 	else if (m_world.IsReady()) { m_panelRight.Show(false); m_world.Scene().Select({}); UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight); m_content.Run(index); }
+	if (m_world.IsReady()) UpdateWorldPage(); // 콘텐츠가 바꾼 설정을 표시
 	m_panelLeft.m_pageContent.SetRunning(m_content.IsRunning());
 }
 
@@ -791,6 +836,7 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "samples")   settings.samples = std::stoi(values[1]);
 			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
 			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
+			if (values[0] == "rebuild")   { StartRebuild(); if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); } }
 			if (values[0] == "click" && values.size() >= 3) m_content.OnClick(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "run")       for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0); // 콘텐츠 시간을 몇 초 진행
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1
@@ -854,7 +900,7 @@ void CSHPViewerStudyView::OnDropFiles(HDROP hDropInfo)
 // SHP 파일 직접 선택
 void CSHPViewerStudyView::OnFileOpenShp()
 {
-	CFileDialog dlg(TRUE, _T("shp"), nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, _T("Shapefile (*.shp)|*.shp||"));
+	CFileDialog dlg(TRUE, _T("shp"), nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, _T("Shapefile (*.shp)|*.shp||"));
 	if (dlg.DoModal() != IDOK) return;
 
 	std::filesystem::path shpPath = dlg.GetPathName().GetString();

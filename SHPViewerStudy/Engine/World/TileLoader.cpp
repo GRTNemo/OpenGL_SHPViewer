@@ -14,6 +14,7 @@ namespace World
 			explicit TileDatabase(const std::string& path)
 			{
 				if (sqlite3_open_v2(path.c_str(), &m_db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) return;
+				sqlite3_busy_timeout(m_db, 5000); // 변환기가 고치는 중이면 기다림
 				sqlite3_exec(m_db, "PRAGMA mmap_size=4294967296", nullptr, nullptr, nullptr);
 				sqlite3_prepare_v2(m_db, "SELECT data FROM tiles WHERE id=?", -1, &m_select, nullptr);
 			}
@@ -130,7 +131,10 @@ namespace World
 	bool HasTiles(const std::string& utf8Path)
 	{
 		sqlite3* db = nullptr; sqlite3_stmt* select = nullptr;
-		bool isOk = sqlite3_open_v2(utf8Path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id FROM tiles LIMIT 1", -1, &select, nullptr) == SQLITE_OK && sqlite3_step(select) == SQLITE_ROW;
+		// 고치다 만 기록이 남아 있으면 쓸 수 있게 열어야 SQLite가 원래대로 되돌림
+		const std::string journal = utf8Path + "-journal";
+		const bool isUnfinished = GetFileAttributesW(CA2W(journal.c_str(), CP_UTF8)) != INVALID_FILE_ATTRIBUTES;
+		bool isOk = sqlite3_open_v2(utf8Path.c_str(), &db, isUnfinished ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_busy_timeout(db, 5000) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id FROM tiles LIMIT 1", -1, &select, nullptr) == SQLITE_OK && sqlite3_step(select) == SQLITE_ROW;
 		sqlite3_finalize(select); sqlite3_close(db);
 		return isOk;
 	}

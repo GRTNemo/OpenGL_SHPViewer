@@ -3,6 +3,7 @@
 
 BEGIN_MESSAGE_MAP(CWorldPage, CWnd)
     ON_WM_HSCROLL()
+    ON_BN_CLICKED(CWorldPage::Rebuild, &CWorldPage::OnRebuild)
     ON_CONTROL_RANGE(BN_CLICKED, CWorldPage::Satellite, CWorldPage::Globe, &CWorldPage::OnButton)
 END_MESSAGE_MAP()
 
@@ -21,8 +22,17 @@ void CWorldPage::CreateTabControls()
     m_sliderHour.SetTicFreq(18);
     m_sliderHour.SetPos(14 * 6);
     m_staticInfo.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(0, 0, 10, 10), this, Info);
+    m_buttonRebuild.Create(_T("이 부근 건물 갱신"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, CRect(0, 0, 10, 10), this, Rebuild);
     UpdateHourText();
 }
+
+void CWorldPage::SetRebuilding(bool isRunning)
+{
+    m_buttonRebuild.EnableWindow(!isRunning);
+    m_buttonRebuild.SetWindowText(isRunning ? _T("건물 갱신 중...") : _T("이 부근 건물 갱신"));
+}
+
+void CWorldPage::OnRebuild() { if (m_callback.onChange) m_callback.onChange(Rebuild, 1); }
 
 void CWorldPage::Resize(UISize& uiSize)
 {
@@ -30,10 +40,11 @@ void CWorldPage::Resize(UISize& uiSize)
     for (CButton& button : m_buttons) { button.MoveWindow(0, y, uiSize.buttonWidth, uiSize.buttonHeight); y += gap; }
     m_staticHour.MoveWindow(0, y, uiSize.buttonWidth, textHeight); y += textHeight;
     m_sliderHour.MoveWindow(0, y, uiSize.buttonWidth, textHeight); y += textHeight + uiSize.marginY * 2;
+    m_buttonRebuild.MoveWindow(0, y, uiSize.buttonWidth, uiSize.buttonHeight); y += gap + uiSize.marginY;
     m_staticInfo.MoveWindow(0, y, uiSize.buttonWidth, (std::max)(10, uiSize.clientHeight - y - uiSize.buttonHeight * 2));
     if (!uiSize.isFontChanged) return;
     for (CButton& button : m_buttons) button.SetFont(&uiSize.font);
-    m_staticHour.SetFont(&uiSize.font);
+    m_staticHour.SetFont(&uiSize.font); m_buttonRebuild.SetFont(&uiSize.font);
     m_fontSmall.DeleteObject();
     m_fontSmall.CreateFont(-(std::max)(11, uiSize.fontSize * 2 / 3), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, _T("Segoe UI"));
     m_staticInfo.SetFont(&m_fontSmall);

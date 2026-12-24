@@ -1,0 +1,244 @@
+﻿#include "Common.h"
+#include "HeightLevel.h"
+#include <CDT.h>
+#include <fstream>
+#include <numeric>
+
+// 건물 SHP -> 건물 타일 (바닥 외곽선 + 지붕 삼각형 + 높이)
+namespace
+{
+	struct Entry { // 1차로 모으는 건물 정보
+		uint32_t tileX : 16, tileY : 16;
+		uint32_t recordId;
+		float    height;
+		uint16_t sourceId;
+		uint8_t  heightSource, usage;
+	};
+	struct Building { // 삼각형으로 나눈 건물 (좌표는 줌 15 타일 단위)
+		World::BuildingRecord record;
+		std::vector<glm::dvec2> points;
+		std::vector<uint16_t> rings, indices;
+		double size = 0.0; // 바닥 넓이의 제곱근과 높이 중 큰 값 (m)
+	};
+
+	// 높이: HEIGHT 값 -> 지상 층수 -> 바닥 넓이 순서로 정함
+	float DecideHeight(double height, double floors, double area, uint8_t& source)
+	{
+		if (floors > 123.0 || floors < 0.0) floors = 0.0; // 국내에서 가장 높은 건물이 123층
+		bool isHeightValid = height > 0.5 && height <= 555.0 && (floors > 0.0 ? height <= floors * 20.0 + 10.0 : height <= 100.0);
+		if (isHeightValid) { source = static_cast<uint8_t>(World::HeightSource::Height); return static_cast<float>(height); }
+		if (floors > 0.0)  { source = static_cast<uint8_t>(World::HeightSource::Floors); return static_cast<float>(floors * 3.3); }
+		source = static_cast<uint8_t>(World::HeightSource::Estimated);
+		return static_cast<float>(std::clamp(2.5 + std::sqrt(area) * 0.12, 3.0, 9.0));
+	}
+
+	double SignedArea(const std::vector<glm::dvec2>& ring)
+	{
+		double area = 0.0;
+		for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) area += ring[j].x * ring[i].y - ring[i].x * ring[j].y;
+		return area * 0.5;
+	}
+	bool IsInside(const std::vector<glm::dvec2>& ring, const glm::dvec2& p)
+	{
+		bool inside = false;
+		for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++)
+			if ((ring[i].y > p.y) != (ring[j].y > p.y) && p.x < (ring[j].x - ring[i].x) * (p.y - ring[i].y) / (ring[j].y - ring[i].y) + ring[i].x) inside = !inside;
+		return inside;
+	}
+
+	// 성공하면 빈 문자열, 실패하면 이유
+	std::string BuildMesh(const ShapeView& shape, double metersPerTile, Building& out)
+	{
+		// 고리 정리: 겹친 점과 일직선 위의 점 제거 (m 단위, 동쪽 x·북쪽 y)
+		double cx = (shape.box[0] + shape.box[2]) * 0.5, cy = (shape.box[1] + shape.box[3]) * 0.5;
+		std::vector<std::vector<glm::dvec2>> rings;
+		for (int32_t part = 0; part < shape.partCount; part++) {
+			std::vector<glm::dvec2> ring;
+			for (int32_t i = shape.PartStart(part); i < shape.PartEnd(part); i++) {
+				double x, y; shape.Point(i, x, y);
+				glm::dvec2 p(x - cx, y - cy);
+				if (ring.empty() || glm::distance(ring.back(), p) > 0.02) ring.push_back(p);
+			}
+			while (ring.size() > 1 && glm::distance(ring.front(), ring.back()) <= 0.02) ring.pop_back();
+			for (size_t i = 0; ring.size() > 3 && i < ring.size(); ) {
+				glm::dvec2 a = ring[(i + ring.size() - 1) % ring.size()], b = ring[i], c = ring[(i + 1) % ring.size()], d = c - a;
+				double length = glm::length(d), gap = length > 0.0 ? std::abs(d.x * (b.y - a.y) - d.y * (b.x - a.x)) / length : 1.0;
+				if (gap < 0.02 && glm::dot(b - a, c - b) > 0.0) ring.erase(ring.begin() + i); else i++;
+			}
+			if (ring.size() >= 3 && std::abs(SignedArea(ring)) > 0.05) rings.push_back(std::move(ring));
+		}
+		if (rings.empty()) return "넓이가 없는 도형";
+		size_t total = 0; double area = 0.0;
+		for (size_t i = 0; i < rings.size(); i++) { // 다른 고리 안에 홀수 번 들어 있으면 구멍
+			int32_t depth = 0;
+			if (rings.size() > 1) for (size_t j = 0; j < rings.size(); j++) if (i != j && IsInside(rings[j], (rings[i][0] + rings[i][1]) * 0.5)) depth++;
+			double ringArea = SignedArea(rings[i]);
+			if ((ringArea > 0.0) != (depth % 2 == 0)) std::reverse(rings[i].begin(), rings[i].end());
+			area += depth % 2 == 0 ? std::abs(ringArea) : -std::abs(ringArea);
+			total += rings[i].size();
+		}
+		if (total > 60000) return "점이 너무 많음";
+		std::vector<glm::dvec2> points; std::vector<CDT::Edge> edges;
+		out.rings.clear(); out.indices.clear();
+		for (const auto& ring : rings) {
+			uint32_t first = static_cast<uint32_t>(points.size());
+			for (size_t i = 0; i < ring.size(); i++) { points.push_back(ring[i]); edges.push_back(CDT::Edge(first + static_cast<uint32_t>(i), first + static_cast<uint32_t>((i + 1) % ring.size()))); }
+			out.rings.push_back(static_cast<uint16_t>(ring.size()));
+		}
+		bool isConvex = rings.size() == 1;
+		for (size_t i = 0; isConvex && i < points.size(); i++) {
+			glm::dvec2 a = points[i], b = points[(i + 1) % points.size()], c = points[(i + 2) % points.size()];
+			isConvex = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.0;
+		}
+		if (isConvex && points.size() > 4) { // 한 바퀴만 도는지 확인 (별 모양 방지)
+			double turn = 0.0;
+			for (size_t i = 0; i < points.size(); i++) {
+				glm::dvec2 u = points[(i + 1) % points.size()] - points[i], v = points[(i + 2) % points.size()] - points[(i + 1) % points.size()];
+				turn += std::atan2(u.x * v.y - u.y * v.x, glm::dot(u, v));
+			}
+			isConvex = turn < 7.0;
+		}
+		if (isConvex) {
+			for (size_t i = 1; i + 1 < points.size(); i++) out.indices.insert(out.indices.end(), { 0, static_cast<uint16_t>(i), static_cast<uint16_t>(i + 1) });
+		}
+		else {
+			try {
+				std::vector<CDT::V2d<double>> vertices;
+				for (const glm::dvec2& p : points) vertices.push_back({ p.x, p.y });
+				CDT::DuplicatesInfo info = CDT::RemoveDuplicatesAndRemapEdges(vertices, edges); // 고리끼리 닿은 점
+				edges.erase(std::remove_if(edges.begin(), edges.end(), [](const CDT::Edge& e) { return e.v1() == e.v2(); }), edges.end());
+				std::vector<uint16_t> original(vertices.size());
+				for (size_t i = points.size(); i-- > 0; ) original[info.mapping[i]] = static_cast<uint16_t>(i);
+				CDT::Triangulation<double> cdt(CDT::VertexInsertionOrder::Auto, CDT::IntersectingConstraintEdges::TryResolve, 1e-7);
+				cdt.insertVertices(vertices);
+				cdt.insertEdges(edges);
+				cdt.eraseOuterTrianglesAndHoles();
+				for (size_t i = original.size(); i < cdt.vertices.size(); i++) { original.push_back(static_cast<uint16_t>(points.size())); points.push_back({ cdt.vertices[i].x, cdt.vertices[i].y }); } // 외곽선이 스스로 만난 자리
+				for (const CDT::Triangle& t : cdt.triangles) for (int k = 0; k < 3; k++) out.indices.push_back(original[t.vertices[k]]);
+			}
+			catch (const std::exception& error) { return std::string("삼각분할 실패: ") + error.what(); }
+			if (out.indices.empty()) return "삼각형이 만들어지지 않음";
+		}
+		if (points.size() > 65000 || out.indices.size() > 65535) return "삼각형이 너무 많음";
+		out.points.resize(points.size());
+		for (size_t i = 0; i < points.size(); i++) out.points[i] = Geo::LonLatToTile(Geo::Tm5186().Inverse({ points[i].x + cx, points[i].y + cy }), World::kBuildingMaxZoom);
+		out.size = (std::max)(std::sqrt((std::max)(area, 0.0)), static_cast<double>(out.record.height));
+		return "";
+	}
+
+	void StoreTile(TileStore& store, int32_t z, int32_t x, int32_t y, std::vector<const Building*>& buildings)
+	{
+		if (buildings.empty()) return;
+		std::sort(buildings.begin(), buildings.end(), [](const Building* a, const Building* b) { return a->size != b->size ? a->size > b->size : a->record.recordId < b->record.recordId; }); // 큰 건물 먼저
+		World::BuildingTile tile;
+		const double scale = std::ldexp(1.0, z - World::kBuildingMaxZoom);
+		const glm::dvec2 center(x + 0.5, y + 0.5);
+		double range = 0.5;
+		for (const Building* building : buildings) for (const glm::dvec2& p : building->points) { glm::dvec2 q = glm::abs(p * scale - center); range = (std::max)({ range, q.x, q.y }); }
+		tile.header.range = static_cast<float>(range * 1.0001);
+		for (const Building* building : buildings) {
+			tile.records.push_back(building->record);
+			for (const glm::dvec2& p : building->points) {
+				glm::dvec2 q = (p * scale - center) / static_cast<double>(tile.header.range) * 32767.0;
+				tile.positions.push_back(static_cast<int16_t>(std::lround(q.x))); tile.positions.push_back(static_cast<int16_t>(std::lround(-q.y)));
+			}
+			tile.ringSizes.insert(tile.ringSizes.end(), building->rings.begin(), building->rings.end());
+			tile.indices.insert(tile.indices.end(), building->indices.begin(), building->indices.end());
+		}
+		store.Put(World::TileId(World::TileLayer::Building, z, x, y), World::EncodeBuildings(tile));
+	}
+}
+
+void ConvertBuildings(const Options& options, TileStore& store, const HeightLevel& ground)
+{
+	StepTimer timer;
+	const int32_t zoom = World::kBuildingMaxZoom;
+	const glm::ivec2 first(glm::floor(Geo::LonLatToTile({ options.box[0], options.box[3] }, zoom))), last(glm::floor(Geo::LonLatToTile({ options.box[2], options.box[1] }, zoom)));
+
+	// 1. 건물마다 속할 타일과 높이를 정함
+	std::vector<std::unique_ptr<ShapeFile>> files;
+	std::vector<Entry> entries;
+	std::ofstream failed(std::filesystem::path(options.output).replace_extension(L".failed.csv"), std::ios::binary);
+	failed << "\xEF\xBB\xBF파일,레코드,이유\n";
+	std::mutex failedMutex;
+	std::atomic<uint64_t> failedCount{ 0 }, sourceCount[3]{}, read{ 0 };
+	auto fail = [&](size_t source, uint32_t record, const std::string& reason) {
+		std::lock_guard<std::mutex> lock(failedMutex);
+		failed << reinterpret_cast<const char*>(files[source]->path.filename().u8string().c_str()) << ',' << record << ',' << reason << '\n';
+		failedCount++;
+	};
+	for (const std::filesystem::path& path : FindShapes(options.shpRoot / L"건물" / L"건물 모음")) {
+		files.push_back(std::make_unique<ShapeFile>(path));
+		const ShapeFile& file = *files.back();
+		const size_t source = files.size() - 1;
+		if (!file.isValid) throw std::runtime_error("건물 파일을 읽을 수 없음: " + path.string());
+		store.SetSource(static_cast<int32_t>(source), "building", reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()), std::filesystem::file_size(path), std::filesystem::last_write_time(path).time_since_epoch().count(), file.Count());
+		const int32_t heightField = file.Field("HEIGHT"), floorField = file.Field("GRND_FLR"), usageField = file.Field("USABILITY");
+		std::mutex entryMutex;
+		const size_t chunk = 4096;
+		ParallelFor((file.Count() + chunk - 1) / chunk, options.threads, 1, [&](size_t c) {
+			std::vector<Entry> local;
+			for (uint32_t i = static_cast<uint32_t>(c * chunk); i < (std::min)(static_cast<uint32_t>((c + 1) * chunk), file.Count()); i++) {
+				ShapeView shape;
+				if (!file.Read(i, shape)) { fail(source, i, "도형이 없거나 손상됨"); continue; }
+				glm::ivec2 tile(glm::floor(Geo::LonLatToTile(Geo::Tm5186().Inverse({ (shape.box[0] + shape.box[2]) * 0.5, (shape.box[1] + shape.box[3]) * 0.5 }), zoom)));
+				if (tile.x < first.x || tile.y < first.y || tile.x > last.x || tile.y > last.y) continue;
+				Entry entry{};
+				entry.tileX = tile.x; entry.tileY = tile.y; entry.recordId = i; entry.sourceId = static_cast<uint16_t>(source);
+				entry.height = DecideHeight(file.Number(i, heightField), file.Number(i, floorField), (shape.box[2] - shape.box[0]) * (shape.box[3] - shape.box[1]), entry.heightSource);
+				entry.usage = static_cast<uint8_t>(atoi(file.Text(i, usageField).substr(0, 2).c_str()));
+				sourceCount[entry.heightSource]++;
+				local.push_back(entry);
+			}
+			std::lock_guard<std::mutex> lock(entryMutex);
+			entries.insert(entries.end(), local.begin(), local.end());
+		});
+	}
+	std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+		uint32_t ax = a.tileX >> 3, bx = b.tileX >> 3, ay = a.tileY >> 3, by = b.tileY >> 3; // 줌 12 타일끼리 모음
+		if (ax != bx) return ax < bx; if (ay != by) return ay < by;
+		if (a.tileX != b.tileX) return a.tileX < b.tileX; if (a.tileY != b.tileY) return a.tileY < b.tileY;
+		return a.sourceId != b.sourceId ? a.sourceId < b.sourceId : a.recordId < b.recordId;
+	});
+	printf("  건물 %zu동 (높이값 %llu, 층수로 계산 %llu, 넓이로 추정 %llu)\n", entries.size(), static_cast<unsigned long long>(sourceCount[0]), static_cast<unsigned long long>(sourceCount[1]), static_cast<unsigned long long>(sourceCount[2]));
+	timer.Print("건물 위치와 높이 읽기");
+
+	// 2. 줌 12 타일마다 메시를 만들고 줌 15~12 타일로 저장
+	std::vector<size_t> groups;
+	for (size_t i = 0; i < entries.size(); i++) if (i == 0 || (entries[i].tileX >> 3) != (entries[i - 1].tileX >> 3) || (entries[i].tileY >> 3) != (entries[i - 1].tileY >> 3)) groups.push_back(i);
+	groups.push_back(entries.size());
+	std::atomic<uint64_t> stored{ 0 }, tileCount{ 0 }; std::atomic<size_t> done{ 0 };
+	ParallelFor(groups.size() - 1, options.threads, 1, [&](size_t g) {
+		std::vector<std::unique_ptr<Building>> buildings;
+		std::vector<glm::ivec2> tileOf;
+		for (size_t i = groups[g]; i < groups[g + 1]; i++) {
+			const Entry& entry = entries[i];
+			auto building = std::make_unique<Building>();
+			building->record = {};
+			building->record.recordId = entry.recordId; building->record.sourceId = entry.sourceId;
+			building->record.height = entry.height; building->record.heightSource = entry.heightSource; building->record.usage = entry.usage;
+			ShapeView shape;
+			files[entry.sourceId]->Read(entry.recordId, shape);
+			std::string reason = BuildMesh(shape, 0.0, *building);
+			if (!reason.empty()) { fail(entry.sourceId, entry.recordId, reason); continue; }
+			float sum = 0.0f, lowest = 1e9f;
+			for (const glm::dvec2& p : building->points) { float h = ground.Sample(p.x, p.y); sum += h; lowest = (std::min)(lowest, h); }
+			building->record.ground = sum / building->points.size(); building->record.lowest = lowest;
+			building->record.vertexCount = static_cast<uint16_t>(building->points.size()); building->record.ringCount = static_cast<uint16_t>(building->rings.size()); building->record.indexCount = static_cast<uint16_t>(building->indices.size());
+			tileOf.push_back({ entry.tileX, entry.tileY });
+			buildings.push_back(std::move(building));
+		}
+		stored += buildings.size();
+		static const double minimumSize[4] = { 0.0, 13.0, 28.0, 60.0 }; // 줌 15, 14, 13, 12에 넣을 건물의 최소 크기 (m)
+		for (int32_t shift = 0; shift <= zoom - World::kBuildingMinZoom; shift++) {
+			std::unordered_map<uint64_t, std::vector<const Building*>> tiles;
+			for (size_t i = 0; i < buildings.size(); i++) if (buildings[i]->size >= minimumSize[shift]) tiles[(static_cast<uint64_t>(tileOf[i].x >> shift) << 32) | static_cast<uint32_t>(tileOf[i].y >> shift)].push_back(buildings[i].get());
+			for (auto& entry : tiles) { StoreTile(store, zoom - shift, static_cast<int32_t>(entry.first >> 32), static_cast<int32_t>(entry.first & 0xFFFFFFFF), entry.second); tileCount++; }
+		}
+		if (++done % 200 == 0) { printf("  건물 타일 %zu / %zu 묶음\n", done.load(), groups.size() - 1); fflush(stdout); }
+	});
+	store.SetMeta("buildings", std::to_string(stored.load()));
+	store.SetMeta("failedBuildings", std::to_string(failedCount.load()));
+	printf("  저장한 건물 %llu동, 실패 %llu동, 타일 %llu장\n", static_cast<unsigned long long>(stored), static_cast<unsigned long long>(failedCount), static_cast<unsigned long long>(tileCount));
+	timer.Print("건물 타일 저장");
+}

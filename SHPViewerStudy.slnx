@@ -4,4 +4,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Project Path="SHPViewerStudy/SHPViewerStudy.vcxproj" />
+  <Project Path="TileConverter/TileConverter.vcxproj">
+    <Build Solution="*|x86" Project="false" />
+  </Project>
 </Solution>

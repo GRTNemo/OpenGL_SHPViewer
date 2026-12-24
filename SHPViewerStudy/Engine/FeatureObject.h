@@ -60,6 +60,7 @@ public:
 	uint32_t    shapeType; // 객체 타입 (1: Point, 3: PolyLine, 5: Polygon, 8: MultiPoint, 31: MultiPatch)
     BoundingBox mbrBox;    // 객체 MBR
 	bool        isDeleted = false;
+	bool isHeightEdited = false; // 편집하거나 새로 만든 객체. 쿼드트리를 다시 만들 때 높이를 속성에서 다시 정하지 않음
 	int32_t     dbfRecordId = -1;
 };
 

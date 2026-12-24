@@ -34,6 +34,7 @@ public:
 	uint32_t m_lodVertexCount  = 0;
 	uint32_t m_lodIndexOffset  = 0;
 	uint32_t m_lodIndexCount   = 0;
+	uint64_t m_lodSignature = 0; // 묶음 도형을 만들 때의 객체 목록 값. 달라진 노드만 다시 만들기 위함
 	// m_lodIndexCount == 0 이면 LOD 메쉬 없음
 
 	int32_t m_parentNodeId  = -1; // 부모노드 ID (루트노드는 0)

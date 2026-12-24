@@ -46,7 +46,8 @@ void QuadTree::BuildQuadTree()
 
 	auto polygonTreeInsertStart = std::chrono::steady_clock::now();
 	objectsCount = static_cast<int32_t>(m_layer.polygonObjects.size());       // 폴리곤 객체 삽입
-	for (int objectNum = 0; objectNum < objectsCount; objectNum++) InsertData(rootNodeId, objectNum, m_layer.polygonObjects[objectNum].mbrBox,  m_layer.m_isBuilding);
+	for (int objectNum = 0; objectNum < objectsCount; objectNum++)
+		if (!m_layer.polygonObjects[objectNum].isDeleted) InsertData(rootNodeId, objectNum, m_layer.polygonObjects[objectNum].mbrBox,  m_layer.m_isBuilding);
 	PrintElapsedTime(L"Polygon 쿼드트리 삽입", polygonTreeInsertStart);
 
 
@@ -74,6 +75,7 @@ void QuadTree::InsertData(int32_t currentNodeId, int32_t dataId, BoundingBox& da
 	case 3: curObjBox = &m_layer.polyLineObjects[dataId].mbrBox; break;
 	case 5: curObjBox = &m_layer.polygonObjects[dataId].mbrBox;  break;
 	}
+	const bool isHeightEdited = m_layer.m_shapeType == 5 && m_layer.polygonObjects[dataId].isHeightEdited;
 	
 	// 최대 깊이일 경우 현재 노드에 객체 삽입
 	if (curNode.m_level == m_maxLevel) {
@@ -85,7 +87,7 @@ void QuadTree::InsertData(int32_t currentNodeId, int32_t dataId, BoundingBox& da
 		double heightVal = (dbfTable.heightPos != -1) ? dbfTable.doubleColumns[dbfTable.heightPos][dbfRecordId] : -1.0;
 		double floorVal  = (dbfTable.floorPos  != -1) ? dbfTable.doubleColumns[dbfTable.floorPos][dbfRecordId]  : -1.0;
 
-		curObjBox->SetHeight(contVal, heightVal, floorVal, curNodeBox.GetMaxExtent(), isBuilding); 
+		if (!isHeightEdited) curObjBox->SetHeight(contVal, heightVal, floorVal, curNodeBox.GetMaxExtent(), isBuilding); 
 		if (curObjBox->height > curNodeBox.height)  curNodeBox.height = curObjBox->height;
 		if (dataId >= 0 && dataId < static_cast<int32_t>(m_objectLevels.size())) m_objectLevels[dataId] = curNode.m_level; // 객체가 들어간 레벨 기록 (레벨 색상)
 		return;
@@ -110,7 +112,7 @@ void QuadTree::InsertData(int32_t currentNodeId, int32_t dataId, BoundingBox& da
 		double heightVal = (dbfTable.heightPos != -1) ? dbfTable.doubleColumns[dbfTable.heightPos][dbfRecordId] : -1.0;
 		double floorVal  = (dbfTable.floorPos  != -1) ? dbfTable.doubleColumns[dbfTable.floorPos][dbfRecordId]  : -1.0;
 
-		curObjBox->SetHeight(contVal, heightVal, floorVal, curNodeBox.GetMaxExtent(), isBuilding); 
+		if (!isHeightEdited) curObjBox->SetHeight(contVal, heightVal, floorVal, curNodeBox.GetMaxExtent(), isBuilding); 
 		if (curObjBox->height > curNodeBox.height)  curNodeBox.height = curObjBox->height;
 		if (dataId >= 0 && dataId < static_cast<int32_t>(m_objectLevels.size())) m_objectLevels[dataId] = curNode.m_level; // 객체가 들어간 레벨 기록 (레벨 색상용)
 		return;

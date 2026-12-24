@@ -49,8 +49,14 @@ public:
 	void BuildPolyLineMesh(); // 선 메쉬 빌드
 	void BuildContourTINMesh();
 	void BuildPolygonMesh();  // 면 메쉬 빌드
-	void BuildFakeMeshes();   // LOD용 간략화된 메쉬 빌드
-	void BuildConvexHullNode(QuadTreeNode& node); // 노드 대표 메쉬, 볼록 껍질 빌드
+	void AppendPolygon(int32_t dataId, const std::vector<glm::dvec2>& roofVertices, const std::vector<uint32_t>& roofIndices); // 객체 하나를 배열 끝에 붙임
+	void UpdatePolygon(int32_t dataId); // 편집한 객체 하나만 다시 만들기
+	void ColorPolygon(int32_t dataId, bool useLevelColor); // 객체 하나 색칠
+	size_t m_unusedVertices = 0;    // 편집으로 버려진 정점 수
+	bool   m_isLevelColor   = false;
+	void BuildFakeMeshes(int32_t editedId = -1); // editedId가 있으면 그 객체 때문에 달라진 노드만
+	bool BuildConvexHullNode(QuadTreeNode& node, int32_t editedId); // 다시 만들었으면 true
+	size_t m_fakeBaseSize = 0; // 전체를 만들었을 때의 m_fakeIndices 크기
 	void ApplyLevelColors(bool useLevelColor); // 라인/면 vertex 색상 다시 칠하기
 	std::vector<glm::dvec2> RamerDouglasPeucker(std::vector<glm::dvec2>& points); // 라인 간략화 알고리즘
 	void RDPEpsilon(std::vector<glm::dvec2>& points, std::vector<bool>& isSkipped, int32_t start, int32_t end, double epsilon);

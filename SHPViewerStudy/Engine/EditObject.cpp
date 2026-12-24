@@ -179,6 +179,8 @@ void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
 
     // 3. MBR xy 갱신
     object.SetMBRBox(minX, minY, maxX, maxY);
+    object.mbrBox.height  = height;
+    object.isHeightEdited = true;
 
     // 4. (권장) DBF 높이도 같이 갱신 → 이후 SetHeight가 덮어써도 새 값 유지
     {
@@ -216,8 +218,8 @@ void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
     object.mbrBox.height = height;
 
     // 7. 메쉬 재빌드
-    layer->m_renderer->m_mesh->BuildMesh();
-    layer->m_renderer->m_mesh->BuildFakeMeshes();
+    layer->m_renderer->m_mesh->UpdatePolygon(*m_pickingObjectId);
+    layer->m_renderer->m_mesh->BuildFakeMeshes(*m_pickingObjectId);
 
     *m_pickingLayerId = -1;
     *m_pickingObjectId = -1;
@@ -355,6 +357,25 @@ void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
     int32_t newObjectId = static_cast<int32_t>(targetLayer->polygonObjects.size());
     targetLayer->polygonObjects.push_back(std::move(newObject));
 
+    // dbf 행 추가
+    DBFTable& dbfTable = targetLayer->m_dbfTable;
+    for (auto& col : dbfTable.intColumns)     col.push_back(0);
+    for (auto& col : dbfTable.doubleColumns)  col.push_back(0.0);
+    for (auto& col : dbfTable.logicalColumns) col.push_back(0);
+    for (auto& strCol : dbfTable.stringColumns) {
+        int32_t oldRowCount = strCol.rowCount;
+        strCol.Resize(oldRowCount + 1);
+        std::string label = "New Object " + std::to_string(newObjectId);
+        char* row = strCol.GetRow(oldRowCount);
+        std::memset(row, ' ', strCol.width);
+        std::memcpy(row, label.data(), std::min<size_t>(label.size(), strCol.width));
+    }
+    dbfTable.rowCount++;
+    const double newHeight = targetLayer->polygonObjects[newObjectId].mbrBox.height;
+    if (dbfTable.heightPos != -1) dbfTable.doubleColumns[dbfTable.heightPos][newObjectId] = newHeight;
+    if (dbfTable.floorPos  != -1) dbfTable.doubleColumns[dbfTable.floorPos][newObjectId]  = std::max(1.0, std::round(newHeight / 3.0)); // 층수가 0이면 다시 열 때 높이를 믿지 않음
+    targetLayer->polygonObjects[newObjectId].isHeightEdited = true;
+
     // 쿼드트리 갱신
     BoundingBox& objectBox = newObject.mbrBox;
     BoundingBox& layerBox  = targetLayer->m_boundingBox;
@@ -373,26 +394,12 @@ void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
         targetLayer->m_quadTree->InsertData(0, newObjectId, targetLayer->polygonObjects[newObjectId].mbrBox, false);
     }
 
-    // dbf 행 추가
-    DBFTable& dbfTable = targetLayer->m_dbfTable;
-    for (auto& col : dbfTable.intColumns)     col.push_back(0);
-    for (auto& col : dbfTable.doubleColumns)  col.push_back(0.0);
-    for (auto& col : dbfTable.logicalColumns) col.push_back(0);
-    for (auto& strCol : dbfTable.stringColumns) {
-        int32_t oldRowCount = strCol.rowCount;
-        strCol.Resize(oldRowCount + 1);
-        std::string label = "New Object " + std::to_string(newObjectId);
-        char* row = strCol.GetRow(oldRowCount);
-        std::memset(row, ' ', strCol.width);
-        std::memcpy(row, label.data(), std::min<size_t>(label.size(), strCol.width));
-    }
-    dbfTable.rowCount++;
-
+    targetLayer->polygonObjects[newObjectId].mbrBox.height = newHeight; // 트리에 넣을 때 속성으로 다시 정해지므로 되돌림
     targetLayer->m_isDirty = true;
 
     // 메쉬 리빌드
-    targetLayer->m_renderer->m_mesh->BuildMesh();
-    targetLayer->m_renderer->m_mesh->BuildFakeMeshes();
+    targetLayer->m_renderer->m_mesh->UpdatePolygon(newObjectId);
+    targetLayer->m_renderer->m_mesh->BuildFakeMeshes(newObjectId);
 
     CancelCreateObject(); // 미리보기 정리
 }
@@ -415,6 +422,8 @@ void EditObject::DeleteObject(std::vector<std::unique_ptr<Layer>>& layers)
     // 실제 객체 데이터 논리적 삭제
     targetLayer->polygonObjects[*m_pickingObjectId].isDeleted = true;
     targetLayer->m_isDirty = true;
+    targetLayer->m_renderer->m_mesh->UpdatePolygon(deleteId);   // 그릴 정점과 인덱스를 0개로
+    targetLayer->m_renderer->m_mesh->BuildFakeMeshes(deleteId); // 멀리서 보이는 묶음 도형에서도 빼기
 
     if (m_isEdittingObject) {
         m_isEdittingObject = false;

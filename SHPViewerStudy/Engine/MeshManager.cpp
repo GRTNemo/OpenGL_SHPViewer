@@ -62,6 +62,8 @@ void MeshManager::BuildMesh()
 	m_polygonDrawInfos.clear();
 	m_lineIndices.clear();
 	m_lineDrawInfos.clear();
+	m_unusedVertices = 0;
+	m_fakeBaseSize   = 0; // 정점 번호가 모두 바뀌므로 묶음 도형도 전체를 다시 만들어야 함
 
 	switch (m_layer.m_shapeType) {
 	case 1: BuildPointMesh();    break;
@@ -408,6 +410,129 @@ void MeshManager::BuildContourTINMesh()
 }
 */
 
+// 객체 하나의 지붕과 벽을 정점·인덱스 배열 끝에 붙이고 위치를 적어 둠
+void MeshManager::AppendPolygon(int32_t dataId, const std::vector<glm::dvec2>& roofVertices, const std::vector<uint32_t>& roofIndices)
+{
+	PolyObject& polygon = m_layer.polygonObjects[dataId];
+	uint32_t polygonIndexStart = (uint32_t)m_polygonIndices.size();
+	uint32_t polygonVertStart  = (uint32_t)m_polygonVertices.size();
+	uint32_t lineIndexStart    = (uint32_t)m_lineIndices.size();
+
+	if (polygon.isDeleted || roofVertices.size() < 3 || roofIndices.empty()) {
+		m_polygonDrawInfos[dataId] = { polygonIndexStart, 0, polygonVertStart, 0 };
+		m_lineDrawInfos[dataId] = { lineIndexStart, 0, 0, 0 };
+		return;
+	}
+
+	// 지붕 정점
+	uint32_t roofVertexBase = (uint32_t)m_polygonVertices.size();
+	for (const auto& point : roofVertices)
+		m_polygonVertices.push_back({ (float)point.x, (float)point.y, (float)polygon.mbrBox.height, 190, 190, 220, 255 });
+
+	for (uint32_t index : roofIndices)
+		m_polygonIndices.push_back(roofVertexBase + index);
+
+	// 벽 정점 + 라인 인덱스 동시 빌드
+	size_t partCount = polygon.parts.size();
+	for (size_t partNum = 0; partNum < partCount; partNum++) {
+		size_t startPoint = polygon.parts[partNum];
+		size_t endPoint = (partNum + 1 < partCount) ? polygon.parts[partNum + 1] : polygon.points.size();
+		if (endPoint <= startPoint + 1) continue;
+
+		// SHP ring 닫힘점 제거
+		size_t wallEnd = endPoint;
+		if (wallEnd > startPoint + 1 && polygon.points[wallEnd - 1].x == polygon.points[startPoint].x && polygon.points[wallEnd - 1].y == polygon.points[startPoint].y) wallEnd--;
+		if (wallEnd <= startPoint + 1) continue;
+
+		size_t ringSize = wallEnd - startPoint;
+		for (size_t ringNum = 0; ringNum < ringSize; ringNum++) {
+			size_t index0 = startPoint + ringNum;
+			size_t index1 = startPoint + (ringNum + 1) % ringSize;
+
+			// 정점 저장
+			const glm::vec2& point0 = static_cast<glm::vec2>(polygon.points[index0]);
+			const glm::vec2& point1 = static_cast<glm::vec2>(polygon.points[index1]);
+			float height = static_cast<float>(polygon.mbrBox.height);
+
+			// 인덱스 저장
+			uint32_t wallBottom0 = (uint32_t)m_polygonVertices.size();
+			uint32_t wallBottom1 = wallBottom0 + 1;
+			uint32_t wallTop0 = wallBottom0 + 2;
+			uint32_t wallTop1 = wallBottom0 + 3;
+
+			// 정점
+			m_polygonVertices.push_back({ point0.x, point0.y, 0.0f,   100, 100, 120, 255 });
+			m_polygonVertices.push_back({ point1.x, point1.y, 0.0f,   100, 100, 120, 255 });
+			m_polygonVertices.push_back({ point0.x, point0.y, height, 160, 160, 180, 255 });
+			m_polygonVertices.push_back({ point1.x, point1.y, height, 160, 160, 180, 255 });
+
+			// 벽면: 삼각형 2개
+			m_polygonIndices.push_back(wallBottom0);
+			m_polygonIndices.push_back(wallTop0);
+			m_polygonIndices.push_back(wallTop1);
+			m_polygonIndices.push_back(wallBottom0);
+			m_polygonIndices.push_back(wallTop1);
+			m_polygonIndices.push_back(wallBottom1);
+
+			// 라인: 벽 상단 모서리(지붕 높이)와 벽 하단 모서리
+			m_lineIndices.push_back(wallTop0);    // 상단 수평선: wallTop0 → wallTop1
+			m_lineIndices.push_back(wallTop1);
+			m_lineIndices.push_back(wallBottom0); // 수직선: wallBottom0 → wallTop0
+			m_lineIndices.push_back(wallTop0);
+		}
+	}
+
+	uint32_t polygonIndexCount = static_cast<uint32_t>(m_polygonIndices.size())  - polygonIndexStart;
+	uint32_t polygonVertCount  = static_cast<uint32_t>(m_polygonVertices.size()) - polygonVertStart;
+	uint32_t lineIndexCount    = static_cast<uint32_t>(m_lineIndices.size())     - lineIndexStart;
+
+	m_polygonDrawInfos[dataId] = { polygonIndexStart, polygonIndexCount, polygonVertStart, polygonVertCount };
+	m_lineDrawInfos[dataId] = { lineIndexStart, lineIndexCount, 0, 0 };
+}
+
+// 편집한 객체 하나만 다시 삼각분할. 레이어 전체를 다시 만드는 BuildMesh를 대신함
+void MeshManager::UpdatePolygon(int32_t dataId)
+{
+	const int32_t oldCount = static_cast<int32_t>(m_polygonDrawInfos.size());
+	if (m_layer.m_shapeType != 5 || dataId < 0 || dataId > oldCount || m_unusedVertices > m_polygonVertices.size() / 4) { // 버려진 정점이 많이 쌓이면 전체를 정리
+		const bool isLevelColor = m_isLevelColor;
+		BuildMesh();
+		if (isLevelColor) ApplyLevelColors(true);
+		return;
+	}
+
+	if (dataId == oldCount) { m_polygonDrawInfos.push_back({}); m_lineDrawInfos.push_back({}); } // 새로 만든 객체
+	const DrawInfo oldPolygon = m_polygonDrawInfos[dataId], oldLine = m_lineDrawInfos[dataId];
+
+	std::vector<glm::dvec2> roofVertices;
+	std::vector<uint32_t>   roofIndices = m_triangulate.TriangulatePolygonCDT(m_layer.polygonObjects[dataId], roofVertices);
+	AppendPolygon(dataId, roofVertices, roofIndices);
+
+	DrawInfo& polygon = m_polygonDrawInfos[dataId];
+	DrawInfo& line    = m_lineDrawInfos[dataId];
+	const bool isFit = polygon.vertexCount <= oldPolygon.vertexCount && polygon.indexCount <= oldPolygon.indexCount && line.indexCount <= oldLine.indexCount;
+	if (isFit) { // 쓰던 자리에 들어가면 그 자리에 덮어씀
+		const uint32_t shift = polygon.vertexOffset - oldPolygon.vertexOffset;
+		std::copy_n(m_polygonVertices.begin() + polygon.vertexOffset, polygon.vertexCount, m_polygonVertices.begin() + oldPolygon.vertexOffset);
+		for (uint32_t i = 0; i < polygon.indexCount; i++) m_polygonIndices[oldPolygon.indexOffset + i] = m_polygonIndices[polygon.indexOffset + i] - shift;
+		for (uint32_t i = 0; i < line.indexCount; i++)    m_lineIndices[oldLine.indexOffset + i]       = m_lineIndices[line.indexOffset + i] - shift;
+		m_polygonVertices.resize(polygon.vertexOffset);
+		m_polygonIndices.resize(polygon.indexOffset);
+		m_lineIndices.resize(line.indexOffset);
+		polygon.vertexOffset = oldPolygon.vertexOffset;
+		polygon.indexOffset  = oldPolygon.indexOffset;
+		line.indexOffset     = oldLine.indexOffset;
+	}
+	else m_unusedVertices += oldPolygon.vertexCount;
+	ColorPolygon(dataId, m_isLevelColor);
+
+	glBindBuffer(GL_ARRAY_BUFFER, m_polygonVBO);
+	if (isFit) glBufferSubData(GL_ARRAY_BUFFER, sizeof(Vertex) * polygon.vertexOffset, sizeof(Vertex) * polygon.vertexCount, m_polygonVertices.data() + polygon.vertexOffset);
+	else       glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * m_polygonVertices.size(), m_polygonVertices.data(), GL_DYNAMIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	if (m_isLevelColor) ApplyLevelColors(true); // 쿼드트리가 바뀌면서 다른 객체의 레벨도 달라질 수 있음
+}
+
 // 면(지붕 + 벽) 메쉬 빌드. 폴리곤 객체만 대상
 void MeshManager::BuildPolygonMesh()
 {
@@ -466,81 +591,7 @@ void MeshManager::BuildPolygonMesh()
 
 	// shp에서 받아온 정점을 렌더링하기 위한 형태로 저장하기
 	for (int32_t dataId = 0; dataId < polygonCount; dataId++) {
-		PolyObject& polygon = m_layer.polygonObjects[dataId];
-		uint32_t polygonIndexStart = (uint32_t)m_polygonIndices.size();
-		uint32_t polygonVertStart  = (uint32_t)m_polygonVertices.size();
-		uint32_t lineIndexStart    = (uint32_t)m_lineIndices.size();
-
-		if (polygon.isDeleted || results[dataId].vertices.size() < 3 || results[dataId].indices.empty()) {
-			m_polygonDrawInfos[dataId] = { polygonIndexStart, 0, polygonVertStart, 0 };
-			m_lineDrawInfos[dataId] = { lineIndexStart, 0, 0, 0 };
-			continue;
-		}
-
-		// 지붕 정점
-		uint32_t roofVertexBase = (uint32_t)m_polygonVertices.size();
-		for (const auto& point : results[dataId].vertices)
-			m_polygonVertices.push_back({ (float)point.x, (float)point.y, (float)polygon.mbrBox.height, 190, 190, 220, 255 });
-
-		for (uint32_t index : results[dataId].indices)
-			m_polygonIndices.push_back(roofVertexBase + index);
-
-		// 벽 정점 + 라인 인덱스 동시 빌드
-		size_t partCount = polygon.parts.size();
-		for (size_t partNum = 0; partNum < partCount; partNum++) {
-			size_t startPoint = polygon.parts[partNum];
-			size_t endPoint = (partNum + 1 < partCount) ? polygon.parts[partNum + 1] : polygon.points.size();
-			if (endPoint <= startPoint + 1) continue;
-
-			// SHP ring 닫힘점 제거
-			size_t wallEnd = endPoint;
-			if (wallEnd > startPoint + 1 && polygon.points[wallEnd - 1].x == polygon.points[startPoint].x && polygon.points[wallEnd - 1].y == polygon.points[startPoint].y) wallEnd--;
-			if (wallEnd <= startPoint + 1) continue;
-
-			size_t ringSize = wallEnd - startPoint;
-			for (size_t ringNum = 0; ringNum < ringSize; ringNum++) {
-				size_t index0 = startPoint + ringNum;
-				size_t index1 = startPoint + (ringNum + 1) % ringSize;
-
-				// 정점 저장
-				const glm::vec2& point0 = static_cast<glm::vec2>(polygon.points[index0]);
-				const glm::vec2& point1 = static_cast<glm::vec2>(polygon.points[index1]);
-				float height = static_cast<float>(polygon.mbrBox.height);
-
-				// 인덱스 저장
-				uint32_t wallBottom0 = (uint32_t)m_polygonVertices.size();
-				uint32_t wallBottom1 = wallBottom0 + 1;
-				uint32_t wallTop0 = wallBottom0 + 2;
-				uint32_t wallTop1 = wallBottom0 + 3;
-
-				// 정점
-				m_polygonVertices.push_back({ point0.x, point0.y, 0.0f,   100, 100, 120, 255 });
-				m_polygonVertices.push_back({ point1.x, point1.y, 0.0f,   100, 100, 120, 255 });
-				m_polygonVertices.push_back({ point0.x, point0.y, height, 160, 160, 180, 255 });
-				m_polygonVertices.push_back({ point1.x, point1.y, height, 160, 160, 180, 255 });
-
-				// 벽면: 삼각형 2개
-				m_polygonIndices.push_back(wallBottom0);
-				m_polygonIndices.push_back(wallTop0);
-				m_polygonIndices.push_back(wallTop1);
-				m_polygonIndices.push_back(wallBottom0);
-				m_polygonIndices.push_back(wallTop1);
-				m_polygonIndices.push_back(wallBottom1);
-
-				// 라인: 벽 상단 모서리(지붕 높이)와 벽 하단 모서리
-				m_lineIndices.push_back(wallTop0);    // 상단 수평선: wallTop0 → wallTop1
-				m_lineIndices.push_back(wallTop1);
-				m_lineIndices.push_back(wallBottom0); // 수직선: wallBottom0 → wallTop0
-				m_lineIndices.push_back(wallTop0);
-			}
-		}
-
-		uint32_t polygonIndexCount = static_cast<uint32_t>(m_polygonIndices.size())  - polygonIndexStart;
-		uint32_t polygonVertCount  = static_cast<uint32_t>(m_polygonVertices.size()) - polygonVertStart;
-		uint32_t lineIndexCount    = static_cast<uint32_t>(m_lineIndices.size())     - lineIndexStart;
-
-		m_polygonDrawInfos[dataId] = { polygonIndexStart, polygonIndexCount, polygonVertStart, polygonVertCount };
-		m_lineDrawInfos[dataId] = { lineIndexStart, lineIndexCount, 0, 0 };
+		AppendPolygon(dataId, results[dataId].vertices, results[dataId].indices);
 	}
 
 	auto assembleEnd = std::chrono::high_resolution_clock::now();
@@ -549,13 +600,20 @@ void MeshManager::BuildPolygonMesh()
 }
 
 // 트리 빌드 후 각 노드의 LOD 메쉬 생성
-void MeshManager::BuildFakeMeshes()
+void MeshManager::BuildFakeMeshes(int32_t editedId)
 {
 	if (m_layer.m_shapeType != 5) return;
 
-	m_fakeIndices.clear();
-	BuildConvexHullNode(m_quadTree.m_nodes[0]); // 루트 노드부터 재귀적으로 가상 객체 생성 (자식 노드가 없으면 객체 중심점으로, 있으면 자식 노드의 LOD 점들로 볼록껍질 생성)
-	m_fakeIndices.shrink_to_fit();
+	const bool isAll = editedId < 0 || m_fakeBaseSize == 0 || m_quadTree.m_nodes[0].m_lodSignature == 0 || m_fakeIndices.size() > m_fakeBaseSize * 2; // 쿼드트리를 새로 만들었거나 버려진 인덱스가 많으면 전체를 다시 만듦
+	if (isAll) {
+		m_fakeIndices.clear();
+		for (QuadTreeNode& node : m_quadTree.m_nodes) node.m_lodSignature = 0;
+	}
+	BuildConvexHullNode(m_quadTree.m_nodes[0], editedId); // 루트 노드부터 재귀적으로 가상 객체 생성 (자식 노드가 없으면 객체 외곽선으로, 있으면 자식 노드의 외곽선으로)
+	if (isAll) {
+		m_fakeIndices.shrink_to_fit();
+		m_fakeBaseSize = m_fakeIndices.size();
+	}
 }
 
 // hull 계산에 쓸 점: 좌표 + m_polygonVertices에서의 원래 인덱스
@@ -569,18 +627,27 @@ bool ComparePointXY(const HullPoint& a, const HullPoint& b) {
 }
 
 // 노드의 객체 중심점들을 이용한 가상 객체 생성, 폴리곤일때만
-void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
+bool MeshManager::BuildConvexHullNode(QuadTreeNode& node, int32_t editedId)
 {
 	std::vector<HullPoint> inputPoints;
 	bool isLeaf = (node.m_childNodes[0] == -1 && node.m_childNodes[1] == -1 && node.m_childNodes[2] == -1 && node.m_childNodes[3] == -1); // 리프노드인지 여부
 
 	if (isLeaf) { // 객체가 3개 이하이면 생략
+		uint64_t signature = 14695981039346656037ull; // 객체 번호 목록의 해시(FNV-1a)
+		bool hasEdited = false;
+		for (int32_t objectId : node.m_objectIds) {
+			signature = (signature ^ static_cast<uint32_t>(objectId)) * 1099511628211ull;
+			hasEdited |= objectId == editedId;
+		}
+		if (node.m_lodSignature == signature && !hasEdited) return false;
+		node.m_lodSignature = signature;
+
 		if (node.m_objectIds.size() < 3) {
 			node.m_lodVertexOffset = -1;
 			node.m_lodIndexOffset = -1;
 			node.m_lodVertexCount = 0;
 			node.m_lodIndexCount = 0;
-			return;
+			return true;
 		}
 		inputPoints.reserve(node.m_objectIds.size());
 
@@ -601,11 +668,14 @@ void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
 	}
 	else {
 		// 내부 노드: 자식 먼저 재귀
+		bool isChanged = node.m_lodSignature != 1; // 1: 자식이 있는 노드
 		for (int32_t childIdx = 0; childIdx < 4; childIdx++) {
 			int32_t childNodeId = node.m_childNodes[childIdx];
 			if (childNodeId == -1) continue;
-			BuildConvexHullNode(m_quadTree.m_nodes[childNodeId]);
+			isChanged |= BuildConvexHullNode(m_quadTree.m_nodes[childNodeId], editedId);
 		}
+		if (!isChanged) return false;
+		node.m_lodSignature = 1;
 
 		// 자식 hull이 참조하는 m_lodIndices 슬롯에서 원래 정점 인덱스 수집
 		for (int32_t childIdx = 0; childIdx < 4; childIdx++) {
@@ -625,7 +695,7 @@ void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
 		if (inputPoints.size() < 3) {
 			node.m_lodVertexOffset = -1; node.m_lodIndexOffset = -1;
 			node.m_lodVertexCount = 0;  node.m_lodIndexCount = 0;
-			return;
+			return true;
 		}
 	}
 
@@ -656,7 +726,7 @@ void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
 	if (hullPointCount < 3) { // 일직선 등 → hull 실패
 		node.m_lodVertexOffset = -1; node.m_lodIndexOffset = -1;
 		node.m_lodVertexCount = 0; node.m_lodIndexCount = 0;
-		return;
+		return true;
 	}
 
 
@@ -675,6 +745,29 @@ void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
 		m_fakeIndices.push_back(m_fakeIndices[base + i + 1]);
 	}
 	node.m_lodIndexCount = (uint32_t)m_fakeIndices.size() - node.m_lodIndexOffset;
+	return true;
+}
+
+void MeshManager::ColorPolygon(int32_t dataId, bool useLevelColor)
+{
+	const DrawInfo& info = m_polygonDrawInfos[dataId];
+	if (info.indexCount == 0) return;
+
+	//unsigned char r, g, b;
+	UCharColor color;
+	if (useLevelColor) SetColorFromLevel(m_quadTree.m_objectLevels[dataId], color);
+	else               color = m_layer.m_baseColor;
+
+	uint32_t end = info.indexOffset + info.indexCount;
+	for (uint32_t ii = info.indexOffset; ii < end; ii++) {
+		uint32_t vertexIndex = m_polygonIndices[ii];
+		if (vertexIndex >= m_polygonVertices.size()) continue;
+		Vertex& vertex = m_polygonVertices[vertexIndex];
+
+		// z = 0 → 벽 하단 (어둡게), z = 1 → 지붕/벽 상단 (밝게)
+		int32_t shade = (vertex.z < 0.5f && m_layer.m_isBuilding) ? 3 : 2;
+		vertex.color = color / shade * 2;
+	}
 }
 
 // 라인/면의 모든 vertex 색상을 다시 칠하고 GPU에 부분 업데이트
@@ -683,27 +776,11 @@ void MeshManager::BuildConvexHullNode(QuadTreeNode& node)
 // glBufferSubData로 vertex 좌표는 유지, 색상만 GPU 갱신
 void MeshManager::ApplyLevelColors(bool useLevelColor)
 {
+	m_isLevelColor = useLevelColor;
 	// 면 색상
 	int32_t polygonCount = static_cast<int32_t>(m_polygonDrawInfos.size());
 	for (int32_t dataId = 0; dataId < polygonCount; dataId++) {
-		const DrawInfo& info = m_polygonDrawInfos[dataId];
-		if (info.indexCount == 0) continue;
-
-		//unsigned char r, g, b;
-		UCharColor color;
-		if (useLevelColor) SetColorFromLevel(m_quadTree.m_objectLevels[dataId], color);
-		else               color = m_layer.m_baseColor;
-
-		uint32_t end = info.indexOffset + info.indexCount;
-		for (uint32_t ii = info.indexOffset; ii < end; ii++) {
-			uint32_t vertexIndex = m_polygonIndices[ii];
-			if (vertexIndex >= m_polygonVertices.size()) continue;
-			Vertex& vertex = m_polygonVertices[vertexIndex];
-
-			// z = 0 → 벽 하단 (어둡게), z = 1 → 지붕/벽 상단 (밝게)
-			int32_t shade = (vertex.z < 0.5f && m_layer.m_isBuilding) ? 3 : 2;
-			vertex.color = color / shade * 2;
-		}
+		ColorPolygon(dataId, useLevelColor);
 	}
 
 	// GPU 재업로드 (BufferSubData)

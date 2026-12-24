@@ -11,7 +11,7 @@ std::vector<std::filesystem::path> FindShapes(const std::filesystem::path& folde
 }
 
 // 원본 SHP -> 타일 파일
-//   TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--force]
+//   TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--elevation 고도.bin] [--no-building] [--force]
 // 원본의 크기와 수정 시각이 지난 변환 때와 같으면 다시 만들지 않는다
 int wmain(int argc, wchar_t** argv)
 {
@@ -24,17 +24,20 @@ int wmain(int argc, wchar_t** argv)
 		std::wstring argument = argv[i];
 		if (argument == L"--box" && i + 4 < argc) for (int k = 0; k < 4; k++) options.box[k] = _wtof(argv[++i]);
 		else if (argument == L"--threads" && i + 1 < argc) options.threads = std::clamp(_wtoi(argv[++i]), 1, 64);
+		else if (argument == L"--elevation" && i + 1 < argc) options.elevation = argv[++i];
+		else if (argument == L"--no-building") options.isBuilding = false;
 		else if (argument == L"--force") isForced = true;
 		else paths.push_back(argument);
 	}
 	if (paths.size() != 2 || options.box[0] >= options.box[2] || options.box[1] >= options.box[3]) {
-		printf("사용법: TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--force]\n");
+		printf("사용법: TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--elevation 고도.bin] [--no-building] [--force]\n");
 		return 1;
 	}
 	options.shpRoot = paths[0]; options.output = paths[1];
 	try {
 		// 원본 목록을 문자열로 만들어 지난 변환과 비교
-		std::string signature = "v2";
+		std::string signature = "v3";
+		if (!options.elevation.empty()) signature += "|" + std::to_string(std::filesystem::file_size(options.elevation));
 		for (double value : options.box) signature += "|" + std::to_string(value);
 		for (const wchar_t* folder : { L"등고선/등고선_모음", L"행정구역/행정구역 모음", L"건물/건물 모음" })
 			for (const std::filesystem::path& path : FindShapes(options.shpRoot / folder)) signature += "|" + std::to_string(std::filesystem::file_size(path)) + "," + std::to_string(std::filesystem::last_write_time(path).time_since_epoch().count());
@@ -43,7 +46,7 @@ int wmain(int argc, wchar_t** argv)
 			if (sqlite3_open(reinterpret_cast<const char*>(options.output.u8string().c_str()), &db) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT value FROM meta WHERE name='signature'", -1, &statement, nullptr) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
 				old = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
 			sqlite3_finalize(statement); sqlite3_close(db);
-			if (old == signature) { printf("원본이 바뀌지 않아 변환하지 않음\n"); return 0; }
+			if (options.isBuilding && old == signature) { printf("원본이 바뀌지 않아 변환하지 않음\n"); return 0; }
 		}
 		std::filesystem::create_directories(options.output.parent_path());
 		std::filesystem::path working = options.output; working += L".part"; // 다 만든 뒤에 이름을 바꿔 중간에 멈춘 파일을 쓰지 않게 함
@@ -53,11 +56,11 @@ int wmain(int argc, wchar_t** argv)
 			TileStore store(reinterpret_cast<const char*>(working.u8string().c_str()));
 			HeightLevel ground(World::kTerrainMaxZoom);
 			ConvertTerrain(options, store, ground);
-			ConvertBuildings(options, store, ground);
+			if (options.isBuilding) ConvertBuildings(options, store, ground);
 			char box[128]; snprintf(box, sizeof(box), "%.6f,%.6f,%.6f,%.6f", options.box[0], options.box[1], options.box[2], options.box[3]);
 			store.SetMeta("box", box);
-			store.SetMeta("attribution", "국토교통부 GIS건물통합정보, 국토지리정보원 등고선");
-			store.SetMeta("signature", signature);
+			store.SetMeta("attribution", "국토교통부 GIS건물통합정보, 국토지리정보원 등고선, NOAA NCEI ETOPO 2022");
+			if (options.isBuilding) store.SetMeta("signature", signature);
 		}
 		std::filesystem::rename(working, options.output);
 		printf("결과 %.1f MB\n", std::filesystem::file_size(options.output) / 1048576.0);

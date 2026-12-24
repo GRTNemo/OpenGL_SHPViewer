@@ -25,7 +25,9 @@ namespace
 	float DecideHeight(double height, double floors, double area, uint8_t& source)
 	{
 		if (floors > 123.0 || floors < 0.0) floors = 0.0; // 국내에서 가장 높은 건물이 123층
-		bool isHeightValid = height > 0.5 && height <= 555.0 && (floors > 0.0 ? height <= floors * 20.0 + 10.0 : height <= 100.0);
+		if (floors > 85.0 && height <= 0.5) floors = 0.0; // 높이 기록이 없는 86층 이상은 잘못 적힌 층수로 봄
+		// 공장·교회처럼 층이 적은 건물은 한 층이 높을 수 있지만, 3층부터는 층수와 맞는 높이만 인정
+		bool isHeightValid = height > 0.5 && height <= 555.0 && (floors >= 3.0 ? height >= floors * 1.8 && height <= floors * 8.0 + 10.0 : floors > 0.0 ? height <= floors * 20.0 + 10.0 : height <= 100.0);
 		if (isHeightValid) { source = static_cast<uint8_t>(World::HeightSource::Height); return static_cast<float>(height); }
 		if (floors > 0.0)  { source = static_cast<uint8_t>(World::HeightSource::Floors); return static_cast<float>(floors * 3.3); }
 		source = static_cast<uint8_t>(World::HeightSource::Estimated);
@@ -182,7 +184,11 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 				ShapeView shape;
 				if (!file.Read(i, shape)) { fail(source, i, "도형이 없거나 손상됨"); continue; }
 				glm::ivec2 tile(glm::floor(Geo::LonLatToTile(Geo::Tm5186().Inverse({ (shape.box[0] + shape.box[2]) * 0.5, (shape.box[1] + shape.box[3]) * 0.5 }), zoom)));
-				if (tile.x < first.x || tile.y < first.y || tile.x > last.x || tile.y > last.y) continue;
+				if (tile.x < first.x || tile.y < first.y || tile.x > last.x || tile.y > last.y) {
+					glm::dvec2 p = Geo::TileToLonLat(tile, zoom);
+					if (p.x < 124.5 || p.x > 132.0 || p.y < 32.9 || p.y > 38.7) fail(source, i, "좌표가 우리나라 밖");
+					continue;
+				}
 				Entry entry{};
 				entry.tileX = tile.x; entry.tileY = tile.y; entry.recordId = i; entry.sourceId = static_cast<uint16_t>(source);
 				entry.height = DecideHeight(file.Number(i, heightField), file.Number(i, floorField), (shape.box[2] - shape.box[0]) * (shape.box[3] - shape.box[1]), entry.heightSource);

@@ -8,11 +8,23 @@ namespace World
 {
 	struct TileKey {
 		int32_t z = 0, x = 0, y = 0;
-		bool operator==(const TileKey& other) const { return z == other.z && x == other.x && y == other.y; }
-		TileKey Parent() const { return { z - 1, x >> 1, y >> 1 }; }
-		TileKey Child(int32_t i) const { return { z + 1, x * 2 + (i & 1), y * 2 + (i >> 1) }; }
-		int64_t Id() const { return (static_cast<int64_t>(z) << 52) | (static_cast<int64_t>(x) << 26) | y; }
+		int32_t layer = 0; // 그림 타일에서 지도 종류를 구분 (MapStyle)
+		bool operator==(const TileKey& other) const { return z == other.z && x == other.x && y == other.y && layer == other.layer; }
+		TileKey Parent() const { return { z - 1, x >> 1, y >> 1, layer }; }
+		TileKey Child(int32_t i) const { return { z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), layer }; }
+		int64_t Id() const { return (static_cast<int64_t>(layer) << 58) | (static_cast<int64_t>(z) << 52) | (static_cast<int64_t>(x) << 26) | y; }
 	};
+
+	// 휴전선 남쪽의 우리나라 둘레인지. 이 안에서 지형 타일이 없으면 바다이고, 밖에서는 전 세계 타일을 대신 쓴다
+	// (Tools/world/make_world_tiles.py의 in_south_korea와 같아야 함)
+	inline bool IsSouthKorea(double lon, double lat)
+	{
+		if (lon < 124.5 || lon > 132.0 || lat < 32.9 || lat > 38.7) return false;
+		if (lat < 34.8 && lon > 129.0) return false; // 쓰시마와 규슈
+		constexpr double line[][2] = { { 124.5, 37.6 }, { 126.1, 37.6 }, { 126.68, 37.95 }, { 127.1, 38.25 }, { 127.8, 38.32 }, { 128.36, 38.62 }, { 132.0, 38.62 } };
+		for (int i = 0; i < 6; i++) if (lon <= line[i + 1][0]) return lat < line[i][1] + (line[i + 1][1] - line[i][1]) * (lon - line[i][0]) / (line[i + 1][0] - line[i][0]);
+		return false;
+	}
 
 	// 타일 하나를 3x3 기준점으로 나타낸 곡면. 타일 안 위치(u 동쪽, v 남쪽, 0~1)를 2차식으로 계산하므로
 	// 셰이더에는 기준점만 넘기면 되고, 평면과 지구를 같은 정점 데이터로 그릴 수 있다

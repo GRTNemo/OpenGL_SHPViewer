@@ -13,7 +13,7 @@
 // 타일 번호는 WMTS와 같은 웹 메르카토르 줌/x/y
 namespace World
 {
-	enum class TileLayer : int32_t { Terrain = 1, Building = 2 };
+	enum class TileLayer : int32_t { Terrain = 1, Building = 2, WorldImage = 3, PolarImage = 4, PolarHeight = 5 }; // 3~5는 전 세계 타일 파일에만 있음
 
 	inline int64_t TileId(TileLayer layer, int32_t z, int32_t x, int32_t y)
 	{
@@ -21,7 +21,7 @@ namespace World
 	}
 
 	constexpr int32_t kTerrainMaxZoom  = 15; // 가장 자세한 지형 타일 (한 칸 약 15m)
-	constexpr int32_t kTerrainMinZoom  = 5;
+	constexpr int32_t kTerrainMinZoom  = 5;  // 우리나라 타일 파일의 가장 넓은 줌 (그보다 넓은 줌은 전 세계 타일 파일에 있음)
 	constexpr int32_t kBuildingMaxZoom = 15; // 모든 건물이 들어 있는 줌
 	constexpr int32_t kBuildingMinZoom = 12; // 큰 건물만 들어 있는 가장 넓은 타일
 
@@ -31,10 +31,17 @@ namespace World
 	constexpr float   kHeightStep = 0.05f;    // 높이 저장 단위 (m)
 	constexpr float   kHeightBase = -200.0f;  // 저장할 수 있는 가장 낮은 높이
 
+	// 전 세계 타일 파일(world.tiles): 넓은 줌의 지형과 그림. 에베레스트까지 담으려고 높이 단위가 크다
+	constexpr int32_t kWorldTerrainMaxZoom = 11; // 0~8은 전 세계, 9~11은 한반도 둘레만
+	constexpr int32_t kWorldImageMaxZoom   = 7;
+	constexpr float   kWorldHeightStep     = 0.25f;
+
 	inline uint16_t PackHeight(float height)    { return static_cast<uint16_t>(std::clamp(std::lround((height - kHeightBase) / kHeightStep), 0L, 65535L)); }
 	inline float    UnpackHeight(uint16_t value) { return value * kHeightStep + kHeightBase; }
 
 	struct TerrainTile {
+		float   step = kHeightStep; // 높이 저장 단위. 파일에 따라 정해지며 저장하지 않음
+		float   Height(int32_t column, int32_t row) const { return At(column, row) * step + kHeightBase; }
 		uint8_t childMask = 0; // 자식 타일 존재 여부 (비트 0: 왼쪽 위, 1: 오른쪽 위, 2: 왼쪽 아래, 3: 오른쪽 아래)
 		std::vector<uint16_t> heights = std::vector<uint16_t>(kGridStride * kGridStride); // 북서쪽부터, 행 우선
 		uint16_t  At(int32_t column, int32_t row) const { return heights[(row + 1) * kGridStride + column + 1]; } // -1 ~ 65

@@ -1,11 +1,14 @@
 ﻿#include "Common.h"
 #include "HeightLevel.h"
+#include "Elevation.h"
+#include "World/WorldFrame.h"
 #include <CDT.h>
 #include <numeric>
 
 // 등고선 SHP -> 지형 타일
 //   1. 등고선을 2.5m 오차 안에서 단순하게 줄임
-//   2. 행정구역으로 육지를 구분해 해안선을 0m로 고정
+//   2. 행정구역으로 육지를 구분해 해안선을 0m로 고정. 행정구역 도형에 빠진 섬은 등고선으로 찾음
+//      등고선이 없는 휴전선 부근은 ETOPO 고도를 점으로 넣어 이어지게 함
 //   3. 약 15km 묶음마다 등고선을 변으로 고정한 들로네 삼각분할(CDT)을 하고 15m 격자로 높이를 뽑음
 //   4. 산꼭대기·골짜기처럼 세 점 높이가 같아 평평해진 곳은 주변 경사가 이어지게 보정
 //   5. 두 배씩 넓은 상위 타일을 만듦
@@ -85,6 +88,36 @@ namespace
 					uint8_t* cell = &m_cells[static_cast<size_t>(row) * width + x];
 					if (!cell[0] && cell[-1] && (cell[1] || cell[2])) cell[0] = 1;
 				}
+			FillHoles([](const std::vector<glm::ivec3>&) { return true; });
+			FindNorth();
+		}
+
+		// 등고선이 지나는 칸은 행정구역 밖이어도 육지. 등고선으로 둘러싸인 안쪽은 고도 자료가 땅이라고 할 때만 육지 (방조제 안쪽 바다를 빼기 위해)
+		void AddContours(const std::vector<ContourSet>& sets, const Elevation& elevation)
+		{
+			m_elevation = &elevation;
+			auto mark = [this](int32_t x, int32_t y) { if (x >= 0 && y >= 0 && x < width && y < height) m_cells[static_cast<size_t>(y) * width + x] = 1; };
+			for (const ContourSet& set : sets) for (const ContourLine& line : set.lines) {
+				if (line.height <= 0.0f) continue;
+				for (uint32_t i = 0; i + 1 < line.count; i++) {
+					glm::dvec2 a = glm::dvec2(set.points[line.begin + i]) / kFixed * 64.0 - glm::dvec2(origin), b = glm::dvec2(set.points[line.begin + i + 1]) / kFixed * 64.0 - glm::dvec2(origin);
+					int32_t steps = static_cast<int32_t>(std::ceil(glm::length(b - a) * 2.0)) + 1;
+					for (int32_t k = 0; k <= steps; k++) {
+						glm::ivec2 cell(glm::round(a + (b - a) * (static_cast<double>(k) / steps)));
+						mark(cell.x, cell.y); mark(cell.x + 1, cell.y); mark(cell.x - 1, cell.y); mark(cell.x, cell.y + 1); mark(cell.x, cell.y - 1);
+					}
+				}
+			}
+			FillHoles([&](const std::vector<glm::ivec3>& runs) { // x 시작, x 끝, y
+				double sum = 0.0; int64_t count = 0;
+				for (const glm::ivec3& run : runs) for (int32_t x = run.x; x <= run.y; x += 8) { glm::dvec2 p = LonLat(x + origin.x, run.z + origin.y); sum += elevation.At(p.x, p.y); count++; }
+				return elevation.IsValid() && sum > count * 1.0;
+			});
+		}
+
+		// 바다와 이어지지 않은 빈 덩어리마다 isLand에 물어 육지로 채움
+		void FillHoles(const std::function<bool(const std::vector<glm::ivec3>&)>& isLand)
+		{
 			struct Run { int32_t begin, end, parent; };
 			std::vector<Run> runs; std::vector<size_t> rowStart; std::vector<uint8_t> isSea;
 			auto root = [&runs](int32_t i) { while (runs[i].parent != i) i = runs[i].parent = runs[runs[i].parent].parent; return i; };
@@ -108,9 +141,14 @@ namespace
 				}
 			}
 			rowStart.push_back(runs.size());
+			std::unordered_map<int32_t, std::vector<glm::ivec3>> holes;
 			for (int32_t row = 0; row < height; row++)
-				for (size_t i = rowStart[row]; i < rowStart[row + 1]; i++)
-					if (!isSea[root(static_cast<int32_t>(i))]) memset(&m_cells[static_cast<size_t>(row) * width + runs[i].begin], 1, runs[i].end - runs[i].begin + 1);
+				for (size_t i = rowStart[row]; i < rowStart[row + 1]; i++) { int32_t r = root(static_cast<int32_t>(i)); if (!isSea[r]) holes[r].push_back({ runs[i].begin, runs[i].end, row }); }
+			for (const auto& hole : holes) if (isLand(hole.second)) for (const glm::ivec3& run : hole.second) memset(&m_cells[static_cast<size_t>(run.z) * width + run.x], 1, run.y - run.x + 1);
+		}
+
+		void FindNorth()
+		{
 			// 휴전선 북쪽은 바다가 아니라 자료가 없는 땅이므로 열마다 가장 북쪽 육지 칸을 기억
 			m_north.assign(width, -1);
 			for (int32_t x = 0; x < width; x++) {
@@ -124,17 +162,66 @@ namespace
 		bool IsLand(int32_t x, int32_t y) const { x -= origin.x; y -= origin.y; return x >= 0 && y >= 0 && x < width && y < height && m_cells[static_cast<size_t>(y) * width + x]; }
 		int32_t NorthDistance(int32_t x, int32_t y) const { x -= origin.x; y -= origin.y; return x >= 0 && x < width && m_north[x] >= 0 && y < m_north[x] ? m_north[x] - y : 0; } // 휴전선에서 북쪽으로 몇 칸인지 (아니면 0)
 
+		static glm::dvec2 LonLat(int32_t x, int32_t y) { return Geo::TileToLonLat(glm::dvec2(x, y) / 64.0, World::kTerrainMaxZoom); }
+		// 휴전선 북쪽처럼 우리 자료가 없는 칸인지
+		bool IsForeign(int32_t x, int32_t y) const
+		{
+			if (IsLand(x, y)) return false;
+			if (NorthDistance(x, y) > 0) return true;
+			glm::dvec2 p = LonLat(x, y);
+			return p.y > 37.3 && (!World::IsSouthKorea(p.x, p.y) || (p.y > 37.9 && m_elevation && m_elevation->At(p.x, p.y) > 10.0f)); // 휴전선 근처 행정구역 도형의 빈틈도 땅
+		}
+
+		// 휴전선 북쪽과 이어진, 등고선이 하나도 없는 타일을 찾음. 이 타일은 ETOPO 고도로 채움
+		void FindEmptyTiles(const std::vector<ContourSet>& sets)
+		{
+			const glm::ivec2 count(width / 64, height / 64), first = origin / 64;
+			std::vector<uint8_t> state(static_cast<size_t>(count.x) * count.y, 0); // 1 등고선 있음, 2 비어 있음
+			auto at = [&](int32_t x, int32_t y) -> uint8_t& { return state[static_cast<size_t>(y) * count.x + x]; };
+			for (const ContourSet& set : sets) for (const glm::ivec2& p : set.points) {
+				glm::ivec2 tile = p / static_cast<int32_t>(kFixed) - first;
+				if (tile.x >= 0 && tile.y >= 0 && tile.x < count.x && tile.y < count.y) at(tile.x, tile.y) = 1;
+			}
+			std::vector<glm::ivec2> stack;
+			auto has = [&](int32_t tx, int32_t ty, auto test) { for (int32_t y = 0; y < 64; y += 9) for (int32_t x = 0; x < 64; x += 9) if (test(origin.x + tx * 64 + x, origin.y + ty * 64 + y)) return true; return false; };
+			for (int32_t y = 0; y < count.y; y++) for (int32_t x = 0; x < count.x; x++) {
+				if (at(x, y) || Geo::TileToLonLat(glm::dvec2(first) + glm::dvec2(x, y + 1), World::kTerrainMaxZoom).y < 37.3) continue;
+				if (has(x, y, [this](int32_t cx, int32_t cy) { return IsForeign(cx, cy); })) { at(x, y) = 2; stack.push_back({ x, y }); }
+			}
+			while (!stack.empty()) {
+				glm::ivec2 tile = stack.back(); stack.pop_back();
+				for (const glm::ivec2& step : { glm::ivec2(1, 0), glm::ivec2(-1, 0), glm::ivec2(0, 1), glm::ivec2(0, -1) }) {
+					glm::ivec2 next = tile + step;
+					if (next.x < 0 || next.y < 0 || next.x >= count.x || next.y >= count.y || at(next.x, next.y)) continue;
+					if (Geo::TileToLonLat(glm::dvec2(first + next), World::kTerrainMaxZoom).y < 37.75) continue; // 한강 하류 평야를 따라 남쪽으로 번지지 않게
+					if (!has(next.x, next.y, [this](int32_t cx, int32_t cy) { return IsLand(cx, cy); })) continue;
+					at(next.x, next.y) = 2; stack.push_back(next);
+				}
+			}
+			m_empty.assign(state.size(), 0);
+			size_t land = 0;
+			for (size_t i = 0; i < state.size(); i++) if (state[i] == 2) { m_empty[i] = 1; land++; }
+			printf("  등고선이 없어 ETOPO로 채우는 타일 %zu장\n", land);
+		}
+		bool IsEmpty(int32_t x, int32_t y) const
+		{
+			x -= origin.x; y -= origin.y;
+			return !m_empty.empty() && x >= 0 && y >= 0 && x < width && y < height && m_empty[static_cast<size_t>(y / 64) * (width / 64) + x / 64];
+		}
+
 		const glm::ivec2 origin;
 		const int32_t width, height;
 
 	private:
 		std::vector<uint8_t> m_cells;
 		std::vector<int32_t> m_north;
+		std::vector<uint8_t> m_empty;
+		const Elevation* m_elevation = nullptr;
 	};
 
 	struct GroupResult { size_t vertices = 0; bool isFallback = false; };
 
-	GroupResult BuildGroup(const glm::ivec2& group, const std::vector<ContourSet>& sets, const LandMask& mask, HeightLevel& level)
+	GroupResult BuildGroup(const glm::ivec2& group, const std::vector<ContourSet>& sets, const LandMask& mask, const Elevation& elevation, HeightLevel& level)
 	{
 		GroupResult result;
 		const glm::ivec2 firstCell = group * kGroupCells;
@@ -149,13 +236,20 @@ namespace
 			for (int32_t x = -marginCells; x < kGroupCells + marginCells; x++) {
 				glm::ivec2 cell = firstCell + glm::ivec2(x, y);
 				if (mask.IsLand(cell.x, cell.y)) { hasLand |= x >= 0 && y >= 0 && x < kGroupCells && y < kGroupCells; continue; }
-				if (mask.NorthDistance(cell.x, cell.y) > 0) continue;
+				if (mask.IsForeign(cell.x, cell.y)) continue;
 				bool isShore = false;
 				for (int32_t dy = -1; dy <= 1 && !isShore; dy++) for (int32_t dx = -1; dx <= 1; dx++) if (mask.IsLand(cell.x + dx, cell.y + dy)) { isShore = true; break; }
 				if (isShore) { vertices.push_back({ static_cast<double>(x), static_cast<double>(y) }); heights.push_back(0.0f); }
 			}
 		}
 		if (!hasLand) return result;
+		// 등고선이 없는 타일에는 ETOPO 고도를 약 240m마다 점으로 넣음 (원본 간격은 약 460m)
+		if (elevation.IsValid()) for (int32_t y = -marginCells; y <= kGroupCells + marginCells; y += 16) for (int32_t x = -marginCells; x <= kGroupCells + marginCells; x += 16) {
+			glm::ivec2 cell = firstCell + glm::ivec2(x, y);
+			if (!mask.IsEmpty(cell.x, cell.y) || (!mask.IsLand(cell.x, cell.y) && !mask.IsForeign(cell.x, cell.y))) continue;
+			glm::dvec2 p = LandMask::LonLat(cell.x, cell.y);
+			vertices.push_back({ static_cast<double>(x), static_cast<double>(y) }); heights.push_back(elevation.At(p.x, p.y));
+		}
 
 		for (const ContourSet& set : sets) {
 			for (const ContourLine& line : set.lines) {
@@ -226,10 +320,10 @@ namespace
 				isFlat[i] = flat;
 			}
 		}
-		// 바다는 0m, 휴전선 북쪽은 3km에 걸쳐 0m로 낮춤
+		// 바다는 0m, 휴전선 북쪽은 ETOPO 고도 (없으면 3km에 걸쳐 0m로 낮춤)
 		for (int32_t y = 0; y < size; y++) for (int32_t x = 0; x < size; x++) {
 			glm::ivec2 cell = firstCell + glm::ivec2(x - kPadding, y - kPadding);
-			if (mask.IsLand(cell.x, cell.y)) continue;
+			if (mask.IsLand(cell.x, cell.y) || (elevation.IsValid() && mask.IsForeign(cell.x, cell.y))) continue;
 			size_t i = static_cast<size_t>(y) * size + x;
 			int32_t north = mask.NorthDistance(cell.x, cell.y);
 			grid[i] *= north > 0 ? (std::max)(0.0f, 1.0f - north / 200.0f) : 0.0f;
@@ -255,7 +349,10 @@ namespace
 		// 타일별로 저장
 		for (int32_t ty = 0; ty < kGroupTiles; ty++) for (int32_t tx = 0; tx < kGroupTiles; tx++) {
 			bool isUsed = false;
-			for (int32_t y = 0; y < 64 && !isUsed; y++) for (int32_t x = 0; x < 64; x++) if (mask.IsLand(firstCell.x + tx * 64 + x, firstCell.y + ty * 64 + y) || mask.NorthDistance(firstCell.x + tx * 64 + x, firstCell.y + ty * 64 + y) % 200) { isUsed = true; break; }
+			for (int32_t y = 0; y < 64 && !isUsed; y++) for (int32_t x = 0; x < 64; x++) {
+				const int32_t cellX = firstCell.x + tx * 64 + x, cellY = firstCell.y + ty * 64 + y, north = mask.NorthDistance(cellX, cellY);
+				if (mask.IsLand(cellX, cellY) || (north > 0 && north < 200)) { isUsed = true; break; }
+			}
 			if (!isUsed) continue;
 			HeightLevel::Block& block = level.Add(group.x * kGroupTiles + tx, group.y * kGroupTiles + ty);
 			for (int32_t y = 0; y < 64; y++) for (int32_t x = 0; x < 64; x++) block[y * 64 + x] = World::PackHeight(grid[static_cast<size_t>(kPadding + ty * 64 + y) * size + kPadding + tx * 64 + x]);
@@ -328,7 +425,12 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 		ShapeView shape;
 		for (uint32_t i = 0; i < file.Count(); i++) if (file.Read(i, shape)) mask.Fill(shape);
 	}
+	Elevation elevation;
+	if (!options.elevation.empty() && !elevation.Load(options.elevation)) throw std::runtime_error("고도 파일을 읽을 수 없음: " + options.elevation.string());
+	if (!elevation.IsValid()) printf("  고도 파일이 없어 휴전선 부근의 빈 땅은 0m에 가깝게 저장됨\n");
 	mask.FillGaps();
+	mask.AddContours(sets, elevation);
+	if (elevation.IsValid()) mask.FindEmptyTiles(sets);
 	timer.Print("행정구역으로 육지 구분");
 
 	// 3~4. 묶음별 삼각분할
@@ -336,7 +438,7 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 	for (int32_t y = firstGroup.y; y <= lastGroup.y; y++) for (int32_t x = firstGroup.x; x <= lastGroup.x; x++) groups.push_back({ x, y });
 	std::atomic<int32_t> done{ 0 }, fallback{ 0 };
 	ParallelFor(groups.size(), options.threads, 1, [&](size_t i) {
-		GroupResult result = BuildGroup(groups[i], sets, mask, ground);
+		GroupResult result = BuildGroup(groups[i], sets, mask, elevation, ground);
 		if (result.isFallback) { fallback++; printf("  묶음 %d,%d: 변 고정 실패, 점만 사용\n", groups[i].x, groups[i].y); }
 		if (++done % 50 == 0) { printf("  삼각분할 %d / %zu 묶음\n", done.load(), groups.size()); fflush(stdout); }
 	});

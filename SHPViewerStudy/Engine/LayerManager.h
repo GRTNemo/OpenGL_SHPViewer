@@ -69,6 +69,7 @@ public:
 	bool InitEGL(HWND hwnd); // EGL 초기화
 	void Shutdown(); // 메모리 해제
 	void Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitPoint); // 일괄 그리기 명령
+	void RenderWorld(const std::function<void()>& draw, UISize& uiSize, int32_t panelWidthRight); // 3D 지도 한 프레임: 창을 지우고 draw로 그린 뒤 화면 교체
 	void Resize(int32_t width, int32_t height, int32_t panelWidthLeft); // 창 크기 변경
 	void CountObject(int32_t& totalObjCount, int32_t& renderObjCount, int32_t& fakeObjCount); // 객체 개수 세기
 	glm::dvec3 Picking(glm::dvec3& rayStart, glm::dvec3& rayDir, CRightPanel& rightPanel); // 피킹

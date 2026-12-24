@@ -36,6 +36,10 @@
     </Filter>
     <Filter Include="Engine\Inspect">
     </Filter>
+    <Filter Include="Engine\World">
+    </Filter>
+    <Filter Include="Resource\Shader\World">
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="App\SHPViewerStudy.rc">
@@ -43,6 +47,42 @@
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resource\Shader\World\select.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\select.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\sky.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\sky.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\empty.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\building.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\building.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\terrain.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\terrain.vert">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\light.glsl">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\patch.glsl">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
+    <None Include="Resource\Shader\World\common.glsl">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
     <None Include="res\SHPViewerStudy.rc2">
       <Filter>리소스 파일</Filter>
     </None>
@@ -80,6 +120,33 @@
     </Image>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="App\UI\CWorldPage.h">
+      <Filter>App\UI</Filter>
+    </ClInclude>
+    <ClInclude Include="App\WorldMode.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\TileFormat.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\BuildingAttributes.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\WorldScene.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\GlUtil.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\TileLoader.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\WorldCamera.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\World\WorldFrame.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
     <ClInclude Include="Engine\Inspect\InspectRunner.h">
       <Filter>Engine\Inspect</Filter>
     </ClInclude>
@@ -223,6 +290,27 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="App\UI\CWorldPage.cpp">
+      <Filter>App\UI</Filter>
+    </ClCompile>
+    <ClCompile Include="App\WorldMode.cpp">
+      <Filter>App</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\BuildingAttributes.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\WorldScene.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\GlUtil.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\TileLoader.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\WorldCamera.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
     <ClCompile Include="Engine\Inspect\InspectRunner.cpp">
       <Filter>Engine\Inspect</Filter>
     </ClCompile>

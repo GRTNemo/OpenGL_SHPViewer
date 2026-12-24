@@ -24,16 +24,19 @@ int CLeftPanel::OnCreate(LPCREATESTRUCT lp)
     m_tab.InsertItem(0, _T("조작"));
     m_tab.InsertItem(1, _T("가시"));
     m_tab.InsertItem(2, _T("피킹"));
+    m_tab.InsertItem(3, _T("3D"));
 
     // 탭별 페이지 컨테이너
     DWORD pageStyle = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN;
     m_pageControl.Create   (this, ID_PANNEL_LEFT_PAGE1);
     m_pageVisibility.Create(this, ID_PANNEL_LEFT_PAGE2);
     m_pagePicking.Create   (this, ID_PANNEL_LEFT_PAGE3);
+    m_pageWorld.Create     (this, ID_PANNEL_LEFT_PAGE4);
 
     m_pageControl.CreateTabControls();
     m_pageVisibility.CreateTabControls();
     m_pagePicking.CreateTabControls();
+    m_pageWorld.CreateTabControls();
 
     ShowPage(0); // 탭1이 기본
     m_pageControl.BringWindowToTop();
@@ -45,11 +48,13 @@ void CLeftPanel::ShowPage(int32_t idx)
     m_pageControl.ShowWindow   (idx == 0 ? SW_SHOW : SW_HIDE);
     m_pageVisibility.ShowWindow(idx == 1 ? SW_SHOW : SW_HIDE);
     m_pagePicking.ShowWindow   (idx == 2 ? SW_SHOW : SW_HIDE);
+    m_pageWorld.ShowWindow     (idx == 3 ? SW_SHOW : SW_HIDE);
 }
 
 void CLeftPanel::OnTcnSelChange(NMHDR*, LRESULT* pResult)
 {
     ShowPage(m_tab.GetCurSel());
+    if (m_callback.onWorldMode) m_callback.onWorldMode(m_tab.GetCurSel() == 3);
     *pResult = 0;
 }
 
@@ -62,7 +67,7 @@ void CLeftPanel::Resize()
     int32_t pageHeight = m_uiSize.clientHeight - pageTop;
 
     m_tab.MoveWindow(0, 0, m_uiSize.panelWidth, tabHeight + pageHeight);
-    m_tab.SetItemSize(CSize(m_uiSize.panelWidth, tabHeight));
+    m_tab.SetItemSize(CSize(m_uiSize.panelWidth / 4 - 2, tabHeight));
 
     // 폰트
     if (m_uiSize.isFontChanged) {
@@ -79,10 +84,12 @@ void CLeftPanel::Resize()
     m_pageControl.MoveWindow(pageRect);
     m_pageVisibility.MoveWindow(pageRect);
     m_pagePicking.MoveWindow(pageRect);
+    m_pageWorld.MoveWindow(pageRect);
 
     m_pageControl.Resize(m_uiSize);
     m_pageVisibility.Resize(m_uiSize);
     m_pagePicking.Resize(m_uiSize);
+    m_pageWorld.Resize(m_uiSize);
 }
 
 void CLeftPanel::SetCallbacks(const LeftPanelCallbacks& callbak)
@@ -91,4 +98,5 @@ void CLeftPanel::SetCallbacks(const LeftPanelCallbacks& callbak)
 	m_pageControl.SetCallbacks   (m_callback.controlCallbacks);
     m_pageVisibility.SetCallbacks(m_callback.visibilityCallbacks);
     m_pagePicking.SetCallbacks   (m_callback.pickingCallbacks);
+    m_pageWorld.SetCallbacks     (m_callback.worldCallbacks);
 }

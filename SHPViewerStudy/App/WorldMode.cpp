@@ -1,0 +1,99 @@
+﻿#include "pch.h"
+#include "framework.h"
+#include "SHPViewerStudyView.h"
+#include "WorldMode.h"
+
+bool WorldMode::Initialize(const std::wstring& tileFile, const std::wstring& apiKey, const std::wstring& shpFolder)
+{
+	m_isReady = m_scene.Initialize(tileFile, apiKey);
+	if (m_isReady) m_attributes.Initialize(m_scene.TileFile(), shpFolder);
+	return m_isReady;
+}
+
+bool WorldMode::SurfaceUnder(CPoint point, glm::dvec3& world) const
+{
+	double x, y; ToNdc(point, x, y);
+	World::PickResult pick = m_scene.Pick(x, y);
+	const World::WorldCamera& camera = const_cast<World::WorldScene&>(m_scene).Camera();
+	if (pick.isHit) { world = camera.eye + camera.Ray(x, y) * pick.distance; return true; }
+	return World::WorldCamera::HitSurface(const_cast<World::WorldScene&>(m_scene).Frame(), camera.eye, camera.Ray(x, y), 0.0, world);
+}
+
+void WorldMode::OnButtonDown(bool isLeft, CPoint point)
+{
+	(isLeft ? m_isLeftDown : m_isRightDown) = true;
+	m_isDragged = false;
+	m_downPoint = m_lastPoint = point;
+	m_hasGrab = SurfaceUnder(point, m_grab);
+	if (!m_hasGrab) return;
+	m_grabLonLat = m_scene.Frame().ToLonLat(m_grab);
+	m_grabDistance = glm::length(m_grab - m_scene.Camera().eye);
+}
+
+void WorldMode::OnButtonUp(bool isLeft, CPoint point)
+{
+	bool& isDown = isLeft ? m_isLeftDown : m_isRightDown;
+	if (isDown && isLeft && !m_isDragged && onClick) { double x, y; ToNdc(point, x, y); onClick(m_scene.Pick(x, y)); }
+	isDown = false;
+}
+
+void WorldMode::OnMouseMove(CPoint point)
+{
+	CPoint delta = point - m_lastPoint;
+	m_lastPoint = point;
+	if (!m_isLeftDown && !m_isRightDown) return;
+	if (!m_isDragged && std::abs(point.x - m_downPoint.x) + std::abs(point.y - m_downPoint.y) < 5) return; // 손떨림은 클릭으로 봄
+	m_isDragged = true;
+	World::WorldCamera& camera = m_scene.Camera();
+	const World::WorldFrame& frame = m_scene.Frame();
+	if (m_isLeftDown && m_hasGrab) { // 잡은 지점이 커서를 따라오게 이동
+		double x, y; ToNdc(point, x, y);
+		glm::dvec3 hit;
+		if (!World::WorldCamera::HitSurface(frame, camera.eye, camera.Ray(x, y), m_grabLonLat.z, hit)) return;
+		if (glm::length(hit - camera.eye) > (std::max)(m_grabDistance * 4.0, 200.0)) return; // 지평선 근처에서 갑자기 멀리 가지 않게
+		glm::dvec3 lonLat = frame.ToLonLat(hit);
+		camera.lon += std::remainder(m_grabLonLat.x - lonLat.x, 360.0);
+		camera.lat += m_grabLonLat.y - lonLat.y;
+		camera.Update(frame);
+	}
+	if (m_isRightDown && m_hasGrab) camera.Orbit(frame, m_grab, delta.x * 0.25, -delta.y * 0.25);
+	m_scene.Redraw();
+}
+
+void WorldMode::OnWheel(double steps, CPoint point)
+{
+	glm::dvec3 target;
+	if (!SurfaceUnder(point, target)) return;
+	World::WorldCamera& camera = m_scene.Camera();
+	double factor = std::pow(0.82, steps), distance = glm::length(target - camera.eye);
+	if (distance * factor < 4.0) return;
+	if (factor > 1.0 && camera.height * factor > (m_scene.Frame().isGlobe ? 3.0e7 : 2.0e6)) return;
+	camera.ZoomTo(m_scene.Frame(), target, factor);
+	m_scene.Redraw();
+}
+
+void WorldMode::UpdateKeys(const KeyState& keys, double seconds)
+{
+	seconds = (std::min)(seconds, 0.1);
+	World::WorldCamera& camera = m_scene.Camera();
+	auto axis = [](bool plus, bool minus) { return (plus ? 1.0 : 0.0) - (minus ? 1.0 : 0.0); };
+	double right = axis(keys.keyD || keys.keyL, keys.keyA || keys.keyJ), forward = axis(keys.keyW || keys.keyI, keys.keyS || keys.keyK), up = axis(keys.keyF || keys.keyO, keys.keyR || keys.keyU);
+	double turn = axis(keys.keyE || keys.keyRight || keys.numPad6 || keys.numPad9, keys.keyQ || keys.keyLeft || keys.numPad4 || keys.numPad7), pitch = axis(keys.keyUp || keys.numPad8, keys.keyDown || keys.numPad5);
+	if (right == 0.0 && forward == 0.0 && up == 0.0 && turn == 0.0 && pitch == 0.0) return;
+	double speed = (std::max)(camera.height - m_scene.GroundHeight(camera.lon, camera.lat), 15.0) * 1.2 * seconds; // 높이 있을수록 빠르게
+	camera.heading += turn * 60.0 * seconds;
+	camera.tilt = std::clamp(camera.tilt + pitch * 45.0 * seconds, 0.0, 120.0);
+	camera.Move(m_scene.Frame(), right * speed, forward * speed, up * speed);
+	m_scene.Redraw();
+}
+
+CString WorldMode::DescribePick(const World::PickResult& pick) const
+{
+	CString text;
+	text.Format(_T("경도 %.6f\n위도 %.6f\n높이 %.1f m\n"), pick.lonLat.x, pick.lonLat.y, pick.lonLat.z);
+	if (!pick.isBuilding) return text;
+	const LPCTSTR sources[] = { _T("높이 값"), _T("층수로 계산"), _T("바닥 넓이로 추정") };
+	text.AppendFormat(_T("\n건물 높이 %.1f m (%s)\n바닥 해발 %.1f m\n\n"), pick.building.height, sources[(std::min)(static_cast<int>(pick.building.heightSource), 2)], pick.building.ground);
+	for (const auto& [name, value] : m_attributes.Read(pick.building)) text.AppendFormat(_T("%s: %s\n"), name.c_str(), value.c_str());
+	return text;
+}

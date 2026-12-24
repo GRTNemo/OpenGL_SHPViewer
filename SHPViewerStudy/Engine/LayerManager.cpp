@@ -248,6 +248,21 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
     else { m_needRedraw = false; }
 }
 
+void LayerManager::RenderWorld(const std::function<void()>& draw, UISize& uiSize, int32_t panelWidthRight)
+{
+    PerfStats::Get().BeginFrame();
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, uiSize.clientWidth, uiSize.clientHeight);
+    glClearColor(0.94f, 0.94f, 0.94f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    draw();
+    glViewport(uiSize.panelWidth, 0, uiSize.clientWidth - uiSize.panelWidth - panelWidthRight, uiSize.clientHeight);
+    PerfStats::Get().EndFrame();
+    if (m_beforeSwap) m_beforeSwap();
+    eglSwapBuffers(m_display, m_surface);
+    m_needRedraw = true; // 편집 화면으로 돌아가면 다시 그림
+}
+
 // 창 크기 변경
 void LayerManager::Resize(int32_t screenWidth, int32_t screenHeight, int32_t panelWidthLeft)
 {

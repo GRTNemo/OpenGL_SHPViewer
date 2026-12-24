@@ -3,6 +3,7 @@
 #include "CControlPage.h"
 #include "CVisibilityPage.h"
 #include "CPickingPage.h"
+#include "CWorldPage.h"
 #include "UIState.h"
 #include <functional>
 
@@ -12,6 +13,8 @@ struct LeftPanelCallbacks
 	ControllCallbacks   controlCallbacks;
     VisibilityCallbacks visibilityCallbacks;
     PickingCallbacks    pickingCallbacks;
+    WorldPageCallbacks  worldCallbacks;
+    std::function<void(bool)> onWorldMode; // 3D 지도 탭으로 바뀌면 true, 편집 화면 탭이면 false
 };
 
 class CLeftPanel : public CWnd
@@ -33,6 +36,9 @@ public:
     CControlPage    m_pageControl;    // 조작 정보
     CVisibilityPage m_pageVisibility; // 가시 모드
     CPickingPage    m_pagePicking;    // 피킹
+    CWorldPage      m_pageWorld;      // 3D 지도
+
+    void SelectTab(int32_t tabIndex) { m_tab.SetCurSel(tabIndex); ShowPage(tabIndex); }
 
 private:
     LeftPanelCallbacks m_callback;

@@ -104,7 +104,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalLibraryDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>proj.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -116,9 +116,6 @@
       <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
-    <PostBuildEvent>
-      <Command>xcopy /Y /D /Q Resource\lib\*.dll "$(OutDir)."</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -186,7 +183,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalLibraryDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>proj.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>proj.lib;sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -198,14 +195,23 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
-    <PostBuildEvent>
-      <Command>xcopy /Y /D /Q Resource\lib\*.dll "$(OutDir)."</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ResourceCompile Include="App\SHPViewerStudy.rc" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resource\Shader\World\select.frag" />
+    <None Include="Resource\Shader\World\select.vert" />
+    <None Include="Resource\Shader\World\sky.frag" />
+    <None Include="Resource\Shader\World\sky.vert" />
+    <None Include="Resource\Shader\World\empty.frag" />
+    <None Include="Resource\Shader\World\building.frag" />
+    <None Include="Resource\Shader\World\building.vert" />
+    <None Include="Resource\Shader\World\terrain.frag" />
+    <None Include="Resource\Shader\World\terrain.vert" />
+    <None Include="Resource\Shader\World\light.glsl" />
+    <None Include="Resource\Shader\World\patch.glsl" />
+    <None Include="Resource\Shader\World\common.glsl" />
     <None Include="Resource\Shader\map.frag" />
     <None Include="Resource\Shader\map.vert" />
     <None Include="Resource\Shader\shader.frag" />
@@ -221,6 +227,15 @@
     <Image Include="res\Toolbar.bmp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="App\UI\CWorldPage.h" />
+    <ClInclude Include="App\WorldMode.h" />
+    <ClInclude Include="Engine\World\TileFormat.h" />
+    <ClInclude Include="Engine\World\BuildingAttributes.h" />
+    <ClInclude Include="Engine\World\WorldScene.h" />
+    <ClInclude Include="Engine\World\GlUtil.h" />
+    <ClInclude Include="Engine\World\TileLoader.h" />
+    <ClInclude Include="Engine\World\WorldCamera.h" />
+    <ClInclude Include="Engine\World\WorldFrame.h" />
     <ClInclude Include="Engine\Inspect\InspectRunner.h" />
     <ClInclude Include="Engine\Geo\GeoProjection.h" />
     <ClInclude Include="Engine\PerfStats.h" />
@@ -270,6 +285,13 @@
     <ClInclude Include="Engine\VertexBuffer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="App\UI\CWorldPage.cpp" />
+    <ClCompile Include="App\WorldMode.cpp" />
+    <ClCompile Include="Engine\World\BuildingAttributes.cpp" />
+    <ClCompile Include="Engine\World\WorldScene.cpp" />
+    <ClCompile Include="Engine\World\GlUtil.cpp" />
+    <ClCompile Include="Engine\World\TileLoader.cpp" />
+    <ClCompile Include="Engine\World\WorldCamera.cpp" />
     <ClCompile Include="Engine\Inspect\InspectRunner.cpp" />
     <ClCompile Include="Engine\PerfStats.cpp" />
     <ClCompile Include="Engine\AppConfig.cpp" />
@@ -314,4 +336,11 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <!-- 빌드 정리 단계가 끝난 뒤에 복사해야 DLL이 지워지지 않는다 -->
+  <Target Name="CopyLibraries" AfterTargets="Build">
+    <ItemGroup>
+      <LibraryFile Include="$(ProjectDir)Resource\lib\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LibraryFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -1,0 +1,139 @@
+﻿#pragma once
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "World/GlUtil.h"
+#include "World/TileLoader.h"
+#include "World/WorldCamera.h"
+
+namespace World
+{
+	constexpr int32_t kCascadeCount = 3;
+
+	struct WorldSettings {
+		bool     isGlobe = false;
+		MapStyle mapStyle = MapStyle::Base;
+		bool     isShowMap = true, isShowBuilding = true, isShowShadow = true, isShowFog = true;
+		double   hour = 14.0;      // 한국 시각
+		int32_t  dayOfYear = 266;  // 9월 23일
+		int32_t  samples = 4;      // MSAA
+		double   detail = 1.0;     // 클수록 자세한 타일을 멀리까지 사용
+	};
+
+	// 모든 셰이더가 함께 쓰는 값 (std140 유니폼 버퍼). 위치는 모두 카메라 기준
+	struct FrameUniforms {
+		glm::mat4 viewProjection, inverseViewProjection;
+		glm::mat4 cascade[kCascadeCount];  // 위치 -> 그림자 맵 위치(0~1)와 깊이
+		glm::vec4 cascadeFar;              // 단계별 끝나는 거리, w: 그림자 맵 한 칸 크기(0~1)
+		glm::vec4 cascadeTexel;            // 단계별 그림자 맵 한 칸의 실제 크기(m), w: 그림자 사용 여부
+		glm::vec4 sunDirection;            // w: 낮 정도 (0 밤 ~ 1 낮)
+		glm::vec4 sunColor, skyLight, groundLight;
+		glm::vec4 fogColor;                // w: 거리당 짙어지는 정도
+		glm::vec4 zenithColor;             // w: 카메라 높이
+		glm::vec4 up;                      // 카메라 위치의 위쪽, w: 시간(초)
+		glm::vec4 earthCenter;             // 지구일 때 지구 중심, w: 반지름 (평면이면 0)
+	};
+
+	struct PickResult {
+		bool isHit = false;
+		glm::dvec3 lonLat{ 0.0 };                 // 맞은 위치 (경도, 위도, 높이)
+		double distance = 0.0;
+		bool isBuilding = false;
+		TileKey tile; uint32_t buildingIndex = 0; // 건물 타일 안 번호
+		BuildingRecord building{};
+	};
+
+	class WorldScene
+	{
+	public:
+		~WorldScene() { Shutdown(); }
+		bool Initialize(const std::wstring& tileFile, const std::wstring& apiKey); // GL 컨텍스트가 연결된 상태에서 호출
+		void Shutdown();
+		void Render(int32_t x, int32_t y, int32_t width, int32_t height); // 창 안 그릴 영역
+		bool IsIdle() const { return m_isIdle; }                          // 보이는 타일을 모두 읽었는지
+		bool NeedsRedraw() const { return m_needsRedraw || !m_isIdle || !(m_camera == m_drawnCamera); }
+		void Redraw() { m_needsRedraw = true; }
+
+		WorldCamera&   Camera() { return m_camera; }
+		WorldFrame&    Frame()  { return m_frame; }
+		WorldSettings& Settings() { return m_settings; }
+		void ApplySettings();                                   // 설정을 바꾼 뒤 호출
+		float      GroundHeight(double lon, double lat) const;  // 지금 읽어 둔 가장 자세한 지형의 높이
+		PickResult Pick(double ndcX, double ndcY) const;        // 화면 위치(-1~1)에 보이는 지형·건물
+		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const;
+		void Select(const PickResult& pick);                    // 고른 건물 강조
+		const std::string& TileFile() const { return m_tileFile; }
+
+	private:
+		struct TerrainEntry  { std::unique_ptr<TerrainData> data; GLuint heights = 0, normals = 0; uint64_t used = 0; };
+		struct BuildingEntry { std::unique_ptr<BuildingData> data; GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; int64_t bytes = 0; uint64_t used = 0; };
+		struct ImageEntry    { GLuint texture = 0; int64_t bytes = 0; uint64_t used = 0; double failedAt = -1.0; };
+		struct NodeInfo      { TilePatch patch; uint64_t used = 0; };
+		struct DrawNode      { TileKey key; const TilePatch* patch; float distance; };
+		struct Box { glm::vec3 center, axis[3], half; }; // 카메라 기준 기울어진 상자
+		struct CullVolume { // 카메라 기준 평면들 (안쪽이 양수)
+			glm::vec4 planes[8]; int32_t count = 0;
+		};
+		struct Cascade { glm::mat4 render; CullVolume volume; float radius = 0.0f; };
+
+		const TilePatch& Patch(const TileKey& key);
+		void ReceiveTiles();
+		void RemoveOldTiles();
+		void UpdateSun();
+		void UpdateProjection(int32_t width, int32_t height);
+		void UpdateCascades(double viewDistance);
+		Box  MakeBox(const TilePatch& patch, float minHeight, float maxHeight) const;
+		bool NodeBounds(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume, float& distance) const; // 보이면 true
+		void SelectTerrain(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
+		void SelectBuildings(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
+		bool CollectBuilding(const TileKey& key, const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
+		void DrawTerrain(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
+		void DrawBuildings(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
+		void DrawSelection();
+		void SetPatch(Program& program, const TilePatch& patch);
+		const TerrainEntry* FindTerrain(const TileKey& key, TileKey& found) const; // 자신이나 가장 가까운 상위 타일
+		void CreateGrids();
+		void ResizeTargets(int32_t width, int32_t height);
+		std::vector<TileKey> RootTiles() const;
+
+		WorldFrame    m_frame;
+		WorldCamera   m_camera, m_drawnCamera;
+		WorldSettings m_settings;
+		FrameUniforms m_uniforms{};
+		std::string   m_tileFile;
+		std::wstring  m_apiKey;
+		bool     m_isReady = false, m_isIdle = false, m_needsRedraw = true;
+		uint64_t m_frameNumber = 0;
+		double   m_pixelsPerRadian = 1000.0; // 1라디안이 화면에서 차지하는 픽셀
+		float    m_nearest = 1.0f, m_farthest = 1000.0f; // 이번 프레임에 보이는 타일까지의 거리
+
+		TileQueue<TerrainData>  m_terrainQueue;
+		TileQueue<BuildingData> m_buildingQueue;
+		TileQueue<ImageData>    m_imageQueue;
+		std::vector<TileQueue<TerrainData>::Request>  m_terrainRequests;
+		std::vector<TileQueue<BuildingData>::Request> m_buildingRequests;
+		std::vector<TileQueue<ImageData>::Request>    m_imageRequests;
+		std::unordered_map<int64_t, TerrainEntry>  m_terrain;   // 파일에 없는 타일도 빈 항목으로 기억
+		std::unordered_map<int64_t, BuildingEntry> m_buildings;
+		std::unordered_map<int64_t, ImageEntry>    m_images;
+		std::unordered_map<int64_t, NodeInfo>      m_patches;
+		int64_t m_buildingBytes = 0, m_imageBytes = 0;
+
+		std::vector<DrawNode> m_visibleTerrain, m_visibleBuildings, m_shadowTerrain[kCascadeCount], m_shadowBuildings[kCascadeCount];
+		CullVolume m_viewVolume;
+		Cascade    m_cascades[kCascadeCount];
+		int32_t    m_cascadeCount = kCascadeCount; // 이번 프레임에 쓰는 그림자 맵 수
+
+		Program m_terrainProgram, m_buildingProgram, m_terrainShadow, m_buildingShadow, m_skyProgram, m_selectProgram;
+		GLuint  m_uniformBuffer = 0, m_emptyVao = 0, m_whiteTexture = 0, m_seaHeights = 0, m_seaNormals = 0;
+		struct Grid { GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; } m_grids[7]; // 한 변 1, 2, 4 ... 64칸
+		GLuint  m_sceneTarget = 0, m_sceneColor = 0, m_sceneDepth = 0, m_resolveTarget = 0, m_resolveColor = 0;
+		int32_t m_targetWidth = 0, m_targetHeight = 0, m_targetSamples = 0;
+		GLuint  m_shadowTarget = 0, m_shadowMap = 0;
+		bool    m_isReversedZ = false; // EXT_clip_control이 있으면 먼 곳까지 정밀한 거꾸로 된 깊이 사용
+
+		PickResult m_selected;
+		GLuint m_selectVao = 0, m_selectBuffer = 0; int32_t m_selectTriangles = 0, m_selectLines = 0; // 정점 수
+	};
+}

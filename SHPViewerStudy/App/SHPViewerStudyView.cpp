@@ -37,6 +37,8 @@ BEGIN_MESSAGE_MAP(CSHPViewerStudyView, CView)
 	ON_WM_MOUSEWHEEL()	// OnMouseWheel
 	ON_WM_KEYDOWN()		// OnKeyDown
 	ON_WM_KEYUP()		// OnKeyUp
+	ON_WM_KILLFOCUS()	// OnKillFocus
+	ON_WM_CAPTURECHANGED() // OnCaptureChanged
 	ON_WM_DROPFILES()	// OnDropFiles
 	ON_COMMAND(ID_FILE_OPEN,        &CSHPViewerStudyView::OnFileOpenShp) // Ctrl+O
 	ON_COMMAND(ID_FILE_SAVE,        &CSHPViewerStudyView::OnFileSaveLayer) // Ctrl+S
@@ -115,8 +117,8 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 	if (hasTiles) {
 		startTime = std::chrono::steady_clock::now();
-		if (m_world.Initialize(tileFile, AppConfig::GetVWorldKey(), AppConfig::Get("ShpFolder"))) {
-			m_world.onClick = [this](const World::PickResult& pick) { ShowPickedInfo(pick); };
+		if (m_world.Initialize(tileFile, AppConfig::Get("WorldFile", L"TileData\\world.tiles"), AppConfig::GetVWorldKey(), AppConfig::Get("ShpFolder"))) {
+			m_world.onClick = [this](const World::PickResult& pick) { if (!m_content.OnClick(pick)) ShowPickedInfo(pick); };
 			m_panelLeft.SelectTab(3);
 			SetWorldMode(true);
 		}
@@ -178,6 +180,17 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 	callback.pickingCallbacks.onCreateTriangle   = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(3, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onDeleteObject     = [this](bool value) { if (!ConfirmDeleteObject()) return; m_layerManager.m_editObject.DeleteObject(m_layerManager.m_layers); m_layerManager.ReDraw(); SetFocus(); };
 	callback.worldCallbacks.onChange = [this](int32_t id, int32_t value) { OnWorldControl(id, value); if (id != CWorldPage::Hour) SetFocus(); };
+	callback.contentCallbacks.onStart  = [this](int32_t index) { StartContent(index); SetFocus(); };
+	callback.contentCallbacks.onStop   = [this] { StartContent(-1); SetFocus(); };
+	callback.contentCallbacks.onButton = [this](int32_t index) { m_content.OnButton(index); SetFocus(); };
+	m_content.onMessage = [this](const std::wstring& text) {
+		m_panelLeft.m_pageContent.SetMessage(text);
+		if (m_inspect.IsActive()) World::Log("content: " + std::string(CW2A(text.c_str(), CP_UTF8)));
+	};
+	m_content.onButtons = [this](const std::vector<std::wstring>& names) { m_panelLeft.m_pageContent.SetButtons(names); };
+	std::vector<std::wstring> names;
+	for (const ContentInfo& info : ContentList()) names.push_back(info.name);
+	m_panelLeft.m_pageContent.SetList(names);
 	callback.onWorldMode             = [this](bool value) { SetWorldMode(value); SetFocus(); };
 	m_panelLeft.SetCallbacks(callback);
 }
@@ -193,6 +206,7 @@ void CSHPViewerStudyView::OnSize(UINT nType, int clientWidth, int clientHeight)
 void CSHPViewerStudyView::OnDestroy()
 {
 	KillTimer(1); // SetTimer로 생성한 타이머(현재 OnTimer 반복 실행 중) 제거
+	m_content.Stop();
 	m_world.Shutdown(); // GL 컨텍스트가 살아 있을 때 먼저 정리
 	m_layerManager.Shutdown();
 	CView::OnDestroy();
@@ -244,7 +258,7 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	}
 
 	m_inspect.Tick();
-	if (m_isWorldMode) m_world.UpdateKeys(m_keyState, deltaTime.count());
+	if (m_isWorldMode) { m_world.UpdateKeys(m_keyState, deltaTime.count()); m_content.Update(deltaTime.count()); }
 	else InputKey(deltaTime.count()); // 키보드 입력
 	Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
 	CView::OnTimer(nIDEvent);
@@ -282,7 +296,7 @@ void CSHPViewerStudyView::OnLButtonDown(UINT nFlags, CPoint point)
 // 마우스 좌클릭 떼기
 void CSHPViewerStudyView::OnLButtonUp(UINT nFlags, CPoint point)
 {
-	if (m_isWorldMode) { ReleaseCapture(); m_world.OnButtonUp(true, point); return; }
+	if (m_isWorldMode) { m_world.OnButtonUp(true, point); if (!m_world.IsDragging()) ReleaseCapture(); return; }
 	m_isLButtonDragging = false;
 	ReleaseCapture(); // SetCapture() 끊기
 	CView::OnLButtonUp(nFlags, point);
@@ -307,7 +321,7 @@ void CSHPViewerStudyView::OnRButtonDown(UINT nFlags, CPoint point)
 // 마우스 우클릭 떼기
 void CSHPViewerStudyView::OnRButtonUp(UINT nFlags, CPoint point)
 {
-	if (m_isWorldMode) { ReleaseCapture(); m_world.OnButtonUp(false, point); return; }
+	if (m_isWorldMode) { m_world.OnButtonUp(false, point); if (!m_world.IsDragging()) ReleaseCapture(); return; }
 	m_isRButtonDragging = false;
 	ReleaseCapture(); // SetCapture() 끊기
 	CView::OnRButtonUp(nFlags, point);
@@ -510,15 +524,15 @@ void CSHPViewerStudyView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 
 		// 테스트용
 	case '1': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(100000.0); break;
-	case '2': if (!m_autoPanning) TestTimeAboutAltitude(50000.0); break;
-	case '3': if (!m_autoPanning) TestTimeAboutAltitude(20000.0); break;
-	case '4': if (!m_autoPanning) TestTimeAboutAltitude(17500.0); break;
-	case '5': if (!m_autoPanning) TestTimeAboutAltitude(15000.0); break;
-	case '6': if (!m_autoPanning) TestTimeAboutAltitude(12500.0); break;
-	case '7': if (!m_autoPanning) TestTimeAboutAltitude(10000.0); break;
-	case '8': if (!m_autoPanning) TestTimeAboutAltitude(7500.0);  break;
-	case '9': if (!m_autoPanning) TestTimeAboutAltitude(5000.0);  break;
-	case '0': if (!m_autoPanning) TestTimeAboutAltitude(2500.0);  break;
+	case '2': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(50000.0); break;
+	case '3': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(20000.0); break;
+	case '4': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(17500.0); break;
+	case '5': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(15000.0); break;
+	case '6': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(12500.0); break;
+	case '7': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(10000.0); break;
+	case '8': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(7500.0);  break;
+	case '9': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(5000.0);  break;
+	case '0': if (m_isWorldMode) break; if (!m_autoPanning) TestTimeAboutAltitude(2500.0);  break;
 	}
 
 	CView::OnKeyDown(nChar, nRepCnt, nFlags);
@@ -665,15 +679,30 @@ void CSHPViewerStudyView::OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags)
 	CView::OnKeyUp(nChar, nRepCnt, nFlags);
 }
 
+// 다른 창으로 옮기면 눌린 채로 남는 키가 없게 함
+void CSHPViewerStudyView::OnKillFocus(CWnd* pNewWnd)
+{
+	m_keyState = KeyState();
+	CView::OnKillFocus(pNewWnd);
+}
+
+// 끌던 중에 마우스를 놓치면 끌기를 끝냄
+void CSHPViewerStudyView::OnCaptureChanged(CWnd* pWnd)
+{
+	if (pWnd != this) { m_isLButtonDragging = m_isRButtonDragging = false; m_world.OnCancel(); }
+	CView::OnCaptureChanged(pWnd);
+}
+
 // 3D 지도와 SHP 편집 화면 전환
 void CSHPViewerStudyView::SetWorldMode(bool isWorld)
 {
 	if (isWorld && !m_world.IsReady()) { AfxMessageBox(_T("변환된 타일 파일이 없습니다. TileConverter로 만들거나 Resource\\config.ini의 TileFile을 확인하세요.")); m_panelLeft.SelectTab(0); return; }
+	if (isWorld == m_isWorldMode) return; // 편집 탭끼리 옮길 때는 그대로
 	m_isWorldMode = isWorld;
 	m_keyState = KeyState();
 	m_panelRight.Show(false);
 	UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight);
-	if (!isWorld) { m_layerManager.ReDraw(); return; }
+	if (!isWorld) { StartContent(-1); m_layerManager.ReDraw(); return; }
 	const World::WorldSettings& settings = m_world.Scene().Settings();
 	CWorldPage& page = m_panelLeft.m_pageWorld;
 	page.SetValue(CWorldPage::Satellite,    settings.mapStyle == World::MapStyle::Satellite);
@@ -700,6 +729,13 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 	m_world.Scene().ApplySettings();
 }
 
+void CSHPViewerStudyView::StartContent(int32_t index)
+{
+	if (index < 0) m_content.Stop();
+	else if (m_world.IsReady()) { m_panelRight.Show(false); m_world.Scene().Select({}); UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight); m_content.Run(index); }
+	m_panelLeft.m_pageContent.SetRunning(m_content.IsRunning());
+}
+
 void CSHPViewerStudyView::RenderWorld()
 {
 	m_layerManager.RenderWorld([this] { m_world.Render(); }, m_uiSize, m_panelRight.GetWidth());
@@ -709,7 +745,7 @@ void CSHPViewerStudyView::UpdateWorldInfo(float fps)
 {
 	const World::WorldCamera& camera = m_world.Scene().Camera();
 	CString text;
-	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m\n땅 높이 %.1f m\n\n왼쪽 끌기: 이동\n오른쪽 끌기: 회전\n휠: 확대·축소\nWASD: 이동, QE: 회전\n건물 클릭: 속성 보기\n\n자료: 국토지리정보원 등고선,\n국토교통부 건물 정보, 브이월드"),
+	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m\n땅 높이 %.1f m\n\n왼쪽 끌기: 이동\n오른쪽 끌기: 회전\n휠: 확대·축소\nWASD: 이동, QE: 회전\n건물 클릭: 속성 보기\n\n자료: 국토지리정보원 등고선,\n국토교통부 건물 정보, 브이월드,\nNOAA ETOPO 2022,\nNASA Blue Marble"),
 		camera.lon, camera.lat, camera.height, m_world.Scene().GroundHeight(camera.lon, camera.lat));
 	m_panelLeft.m_pageWorld.SetInfo(text);
 }
@@ -753,6 +789,10 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "globe")     settings.isGlobe = isOn;
 			if (values[0] == "hour")      settings.hour = std::stod(values[1]);
 			if (values[0] == "samples")   settings.samples = std::stoi(values[1]);
+			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
+			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
+			if (values[0] == "click" && values.size() >= 3) m_content.OnClick(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2])));
+			if (values[0] == "run")       for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0); // 콘텐츠 시간을 몇 초 진행
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1
 				World::PickResult pick = m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2]));
 				ShowPickedInfo(pick);
@@ -878,6 +918,7 @@ void CSHPViewerStudyView::OnFileOpenFolder()
 void CSHPViewerStudyView::OpenFileCommon()
 {
 	if (m_layerManager.m_layers.empty()) return;
+	if (m_isWorldMode) { m_panelLeft.SelectTab(0); SetWorldMode(false); } // 연 파일이 보이는 편집 화면으로
 
 	// 렌더러가 없는 레이어(폴더로 여러 개 열었을 때 back() 외의 레이어들 포함)를 전부 초기화
 	for (auto& layer : m_layerManager.m_layers) {

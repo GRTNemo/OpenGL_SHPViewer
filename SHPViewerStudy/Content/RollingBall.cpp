@@ -1,0 +1,78 @@
+﻿#include <pch.h>
+#include "Content/Content.h"
+
+// 산에서 공 굴리기: 누른 자리에 공을 떨어뜨려 실제 지형을 따라 어디까지 굴러가는지 본다. 물리 기능을 쓰는 본보기
+class RollingBall : public Content
+{
+	struct Ball { int32_t shape = 0, trail = 0; glm::dvec3 start{ 0.0 }, last{ 0.0 }; double length = 0.0, maxSpeed = 0.0; bool isRolling = true; };
+	static constexpr double kLon = 126.9780, kLat = 37.6586; // 북한산 백운대
+	std::vector<Ball> m_balls;
+	PhysicsQuality m_quality = PhysicsQuality::Game;
+	double m_messageAfter = 0.0;
+
+	void StartPhysics(ContentHost& host)
+	{
+		host.Items().Clear(); m_balls.clear();
+		host.GetPhysics().Start(host.Scene(), kLon, kLat, m_quality);
+		host.GetPhysics().AddGround(kLon, kLat, 2500.0);
+		host.SetButtons({ L"꼭대기에서 굴리기", L"공 100개", m_quality == PhysicsQuality::Game ? L"정밀 계산으로" : L"빠른 계산으로" });
+		host.SetMessage(L"지도를 누르면 그 자리에 지름 6m 공을 떨어뜨립니다.");
+	}
+
+	void Drop(ContentHost& host, double lon, double lat, double height, bool hasTrail)
+	{
+		Ball ball;
+		World::Shape shape; shape.kind = World::ShapeKind::Sphere; shape.size = glm::vec3(6.0f); shape.lonLat = { lon, lat, height + 13.0 };
+		shape.color = m_balls.size() % 2 ? glm::vec4(0.95f, 0.45f, 0.15f, 1.0f) : glm::vec4(0.95f, 0.80f, 0.15f, 1.0f);
+		ball.shape = host.Items().Add(shape);
+		BodyInfo info; info.mass = 5000.0f; info.bounce = 0.35f;
+		host.GetPhysics().AddBody(ball.shape, shape, info);
+		if (hasTrail) { World::Line trail; trail.isOnGround = false; trail.color = shape.color; trail.width = 3.0f; trail.points.push_back(shape.lonLat); ball.trail = host.Items().Add(trail); }
+		ball.start = ball.last = shape.lonLat;
+		m_balls.push_back(ball);
+	}
+
+public:
+	void Start(ContentHost& host) override
+	{
+		host.Settings().mapStyle = World::MapStyle::Satellite;
+		host.SetArea(kLon - 0.12, kLat - 0.10, kLon + 0.12, kLat + 0.10); // 산 둘레만 읽음
+		host.FlyAround(kLon, kLat, 1300.0, 200.0, 62.0, 2.0);
+		StartPhysics(host);
+	}
+	bool OnClick(ContentHost& host, const World::PickResult& pick) override
+	{
+		if (pick.isHit && ContentHost::Distance({ kLon, kLat }, glm::dvec2(pick.lonLat)) < 2300.0) Drop(host, pick.lonLat.x, pick.lonLat.y, pick.lonLat.z, true);
+		return true;
+	}
+	void OnButton(ContentHost& host, int32_t index) override
+	{
+		if (index == 0) Drop(host, kLon, kLat, host.GroundHeight(kLon, kLat), true);
+		if (index == 1) for (int32_t i = 0; i < 100; i++) {
+			glm::dvec2 place = ContentHost::MoveTo({ kLon, kLat }, i * 137.5, 12.0 * std::sqrt(i + 0.5)); // 해바라기 씨처럼 고르게
+			Drop(host, place.x, place.y, host.GroundHeight(place.x, place.y), false);
+		}
+		if (index == 2) { m_quality = m_quality == PhysicsQuality::Game ? PhysicsQuality::Precise : PhysicsQuality::Game; StartPhysics(host); }
+	}
+	void Update(ContentHost& host, double seconds) override
+	{
+		for (Ball& ball : m_balls) {
+			World::Shape* shape = ball.isRolling ? host.Items().GetShape(ball.shape) : nullptr;
+			if (!shape) continue;
+			glm::dvec3 place = shape->lonLat;
+			double step = ContentHost::Distance(glm::dvec2(ball.last), glm::dvec2(place));
+			ball.maxSpeed = (std::max)(ball.maxSpeed, static_cast<double>(glm::length(host.GetPhysics().Velocity(ball.shape))));
+			if (step > 4.0) { ball.length += step; ball.last = place; if (World::Line* trail = host.Items().GetLine(ball.trail)) trail->points.push_back(place); }
+			if (!host.GetPhysics().IsMoving(ball.shape)) ball.isRolling = false;
+		}
+		m_messageAfter -= seconds;
+		if (m_balls.empty() || m_messageAfter > 0.0) return;
+		m_messageAfter = 0.3;
+		const Ball& ball = m_balls.back();
+		wchar_t text[256];
+		swprintf_s(text, L"공 %zu개\n\n마지막 공\n굴러간 거리 %.0f m\n내려간 높이 %.0f m\n가장 빠른 속도 %.0f km/h\n%s\n\n물리 계산 %.2f ms", m_balls.size(), ball.length, ball.start.z - ball.last.z, ball.maxSpeed * 3.6, ball.isRolling ? L"굴러가는 중" : L"멈춤", host.GetPhysics().lastMilliseconds);
+		host.SetMessage(text);
+	}
+};
+
+static RegisterContent s_register(L"산에서 공 굴리기", L"북한산 꼭대기에서 공을 굴려 실제 지형을 따라 어디까지 가는지 봅니다.", [] { return std::make_unique<RollingBall>(); });

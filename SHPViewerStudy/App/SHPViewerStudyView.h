@@ -11,6 +11,7 @@
 #include "EditObject.h"
 #include "Inspect/InspectRunner.h"
 #include "WorldMode.h"
+#include "Content/Content.h"
 
 
 // 키보드 버튼 눌림 상태 관리
@@ -42,6 +43,7 @@ private:
 	CameraManager    m_camera;       // 카메라 클래스
 	InspectRunner    m_inspect;      // 검사 모드 (명령줄 /inspect)
 	WorldMode        m_world;        // 3D 지도
+	ContentHost      m_content{ m_world }; // 지도 위에서 돌아가는 콘텐츠
 	bool             m_isWorldMode = false; // true: 3D 지도, false: SHP 편집 화면
 
 	// 업데이트 주기 조절
@@ -91,6 +93,8 @@ protected:
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 누르기
 	afx_msg void OnKeyUp  (UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 떼기
 
+	afx_msg void OnKillFocus(CWnd* pNewWnd);      // 다른 창으로 이동
+	afx_msg void OnCaptureChanged(CWnd* pWnd);    // 마우스를 놓침
 	afx_msg void OnDropFiles(HDROP hDropInfo); // 파일 끌어다 놓기
 	afx_msg void OnFileOpenFolder();           // 폴더 열기
 	afx_msg void OnFileOpenShp();	           // 파일 열기
@@ -119,6 +123,7 @@ public:
 	void OnWorldControl(int32_t id, int32_t value); // 3D 지도 탭의 버튼·슬라이더
 	void UpdateWorldInfo(float fps);  // 3D 지도 탭 안내문
 	void RenderWorld();
+	void StartContent(int32_t index); // 콘텐츠 시작, 음수면 끝내기
 	void ShowPickedInfo(const World::PickResult& pick);
 	void StartInspect(); // 명령줄에 /inspect가 있으면 검사 모드 시작
 

@@ -2,10 +2,11 @@
 #include "framework.h"
 #include "SHPViewerStudyView.h"
 #include "WorldMode.h"
+#include "Content/Content.h"
 
-bool WorldMode::Initialize(const std::wstring& tileFile, const std::wstring& apiKey, const std::wstring& shpFolder)
+bool WorldMode::Initialize(const std::wstring& tileFile, const std::wstring& worldFile, const std::wstring& apiKey, const std::wstring& shpFolder)
 {
-	m_isReady = m_scene.Initialize(tileFile, apiKey);
+	m_isReady = m_scene.Initialize(tileFile, worldFile, apiKey);
 	if (m_isReady) m_attributes.Initialize(m_scene.TileFile(), shpFolder);
 	return m_isReady;
 }
@@ -46,6 +47,15 @@ void WorldMode::OnMouseMove(CPoint point)
 	m_isDragged = true;
 	World::WorldCamera& camera = m_scene.Camera();
 	const World::WorldFrame& frame = m_scene.Frame();
+	if (m_control == CameraControl::Locked) return;
+	if (m_control == CameraControl::LookAround) { // 풍경을 잡아끄는 느낌으로 제자리에서 돌아봄
+		double degrees = camera.fovY / m_height;
+		camera.heading -= delta.x * degrees;
+		camera.tilt = std::clamp(camera.tilt + delta.y * degrees, 20.0, 110.0);
+		camera.Update(frame);
+		m_scene.Redraw();
+		return;
+	}
 	if (m_isLeftDown && m_hasGrab) { // 잡은 지점이 커서를 따라오게 이동
 		double x, y; ToNdc(point, x, y);
 		glm::dvec3 hit;
@@ -62,9 +72,11 @@ void WorldMode::OnMouseMove(CPoint point)
 
 void WorldMode::OnWheel(double steps, CPoint point)
 {
+	World::WorldCamera& camera = m_scene.Camera();
+	if (m_control == CameraControl::Locked) return;
+	if (m_control == CameraControl::LookAround) { camera.fovY = std::clamp(camera.fovY * std::pow(0.9, steps), 12.0, 60.0); m_scene.Redraw(); return; } // 망원경처럼 당겨 봄
 	glm::dvec3 target;
 	if (!SurfaceUnder(point, target)) return;
-	World::WorldCamera& camera = m_scene.Camera();
 	double factor = std::pow(0.82, steps), distance = glm::length(target - camera.eye);
 	if (distance * factor < 4.0) return;
 	if (factor > 1.0 && camera.height * factor > (m_scene.Frame().isGlobe ? 3.0e7 : 2.0e6)) return;
@@ -79,12 +91,21 @@ void WorldMode::UpdateKeys(const KeyState& keys, double seconds)
 	auto axis = [](bool plus, bool minus) { return (plus ? 1.0 : 0.0) - (minus ? 1.0 : 0.0); };
 	double right = axis(keys.keyD || keys.keyL, keys.keyA || keys.keyJ), forward = axis(keys.keyW || keys.keyI, keys.keyS || keys.keyK), up = axis(keys.keyF || keys.keyO, keys.keyR || keys.keyU);
 	double turn = axis(keys.keyE || keys.keyRight || keys.numPad6 || keys.numPad9, keys.keyQ || keys.keyLeft || keys.numPad4 || keys.numPad7), pitch = axis(keys.keyUp || keys.numPad8, keys.keyDown || keys.numPad5);
+	if (m_control == CameraControl::Locked) return;
+	if (m_control == CameraControl::LookAround) right = forward = up = 0.0;
 	if (right == 0.0 && forward == 0.0 && up == 0.0 && turn == 0.0 && pitch == 0.0) return;
 	double speed = (std::max)(camera.height - m_scene.GroundHeight(camera.lon, camera.lat), 15.0) * 1.2 * seconds; // 높이 있을수록 빠르게
 	camera.heading += turn * 60.0 * seconds;
 	camera.tilt = std::clamp(camera.tilt + pitch * 45.0 * seconds, 0.0, 120.0);
 	camera.Move(m_scene.Frame(), right * speed, forward * speed, up * speed);
 	m_scene.Redraw();
+}
+
+void WorldMode::SetControl(CameraControl control)
+{
+	if (m_control == CameraControl::LookAround) m_scene.Camera().fovY = 45.0;
+	m_control = control;
+	m_isLeftDown = m_isRightDown = false;
 }
 
 CString WorldMode::DescribePick(const World::PickResult& pick) const

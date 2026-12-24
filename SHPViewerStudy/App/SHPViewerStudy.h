@@ -16,6 +16,7 @@ public:
 public:
 	virtual BOOL InitInstance();
 	virtual int ExitInstance();
+	virtual BOOL OnIdle(LONG count); // 처리할 메시지가 없을 때
 
 // 구현
 	afx_msg void OnAppAbout();

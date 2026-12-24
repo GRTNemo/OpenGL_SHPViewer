@@ -123,6 +123,9 @@ public:
 	void OnWorldControl(int32_t id, int32_t value); // 3D 지도 탭의 버튼·슬라이더
 	void UpdateWorldInfo(float fps);  // 3D 지도 탭 안내문
 	void RenderWorld();
+	bool DrawNextFrame();             // 콘텐츠 실행 중 다음 화면 그리기, 그렸으면 true
+	void UpdateFrame();               // 한 프레임의 입력·콘텐츠·안내문 갱신
+	bool m_isIdleDrawing = false;     // DrawNextFrame이 그리는 중이라 타이머는 쉼
 	void UpdateWorldPage();
 	void StartRebuild();              // 화면 가운데 부근의 건물 타일을 원본 SHP에서 다시 만듦
 	void CheckRebuild();

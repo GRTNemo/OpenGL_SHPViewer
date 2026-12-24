@@ -224,6 +224,30 @@ BOOL CSHPViewerStudyView::OnEraseBkgnd(CDC* pDC)
 // WM_TIMER 시 호출, 타이머에 따라 주기적으로 호출
 void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 {
+	// 메뉴를 열거나 창을 끌면 DrawNextFrame이 불리지 않으므로 잠시 멈추면 타이머가 다시 맡음
+	bool isIdleDrawing = m_isIdleDrawing && std::chrono::steady_clock::now() - m_lastTime < std::chrono::milliseconds(50);
+	if (!isIdleDrawing) {
+		UpdateFrame();
+		Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
+	}
+	CView::OnTimer(nIDEvent);
+}
+
+// 8ms 타이머는 간격이 고르지 않아 움직임이 끊겨 보인다. 콘텐츠 실행 중에는 그리자마자 다음 화면을 그리고, 간격은 모니터 주기에 맞춘다
+bool CSHPViewerStudyView::DrawNextFrame()
+{
+	m_isIdleDrawing = false;
+	if (!m_isWorldMode || !m_content.IsRunning() || GetParentFrame()->IsIconic()) return false;
+	if (std::chrono::steady_clock::now() - m_lastTime < std::chrono::milliseconds(2)) return false; // 모니터 주기를 기다리지 않는 상태면 타이머에 맡김
+	UpdateFrame();
+	if (!m_isWorldMode || !m_world.Scene().NeedsRedraw()) return false;
+	RenderWorld();
+	m_isIdleDrawing = true;
+	return true;
+}
+
+void CSHPViewerStudyView::UpdateFrame()
+{
 	// deltaTime, fps 계산
 	std::chrono::steady_clock::time_point currentTime = std::chrono::steady_clock::now();
 	std::chrono::duration<float>          deltaTime   = currentTime - m_lastTime;
@@ -264,8 +288,6 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	m_inspect.Tick();
 	if (m_isWorldMode) { m_world.UpdateKeys(m_keyState, deltaTime.count()); m_content.Update(deltaTime.count()); }
 	else InputKey(deltaTime.count()); // 키보드 입력
-	Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
-	CView::OnTimer(nIDEvent);
 }
 
 

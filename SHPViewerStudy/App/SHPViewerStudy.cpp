@@ -55,6 +55,15 @@ CSHPViewerStudyApp theApp;
 
 // CSHPViewerStudyApp 초기화
 
+// 콘텐츠를 실행하는 동안에는 타이머를 기다리지 않고 이어서 그림
+BOOL CSHPViewerStudyApp::OnIdle(LONG count)
+{
+	BOOL hasMore = CWinApp::OnIdle(count);
+	CFrameWnd* frame = DYNAMIC_DOWNCAST(CFrameWnd, m_pMainWnd);
+	auto* view = frame ? DYNAMIC_DOWNCAST(CSHPViewerStudyView, frame->GetActiveView()) : nullptr;
+	return (view && view->DrawNextFrame()) || hasMore;
+}
+
 BOOL CSHPViewerStudyApp::InitInstance()
 {
 	// 애플리케이션 매니페스트가 ComCtl32.dll 버전 6 이상을 사용하여 비주얼 스타일을

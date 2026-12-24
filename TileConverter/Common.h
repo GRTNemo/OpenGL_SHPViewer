@@ -17,6 +17,7 @@ struct Options {
 	double  box[4] = { 124.5, 32.9, 132.0, 38.7 }; // 변환할 범위 (경도 최소, 위도 최소, 경도 최대, 위도 최대). 기본은 대한민국 전체
 	int32_t threads = 12;
 	bool    isTerrain = true, isBuilding = true;
+	bool    isUpdate = false; // 이미 만든 타일 파일에서 범위 안의 건물만 다시 만듦
 };
 
 // 0 ~ count-1을 여러 스레드가 조금씩 나누어 처리
@@ -53,3 +54,4 @@ private:
 std::vector<std::filesystem::path> FindShapes(const std::filesystem::path& folder); // 폴더 안 SHP 목록 (이름순)
 void ConvertTerrain(const Options& options, TileStore& store, class HeightLevel& ground);
 void ConvertBuildings(const Options& options, TileStore& store, const class HeightLevel& ground);
+void UpdateBuildings(Options options, TileStore& store);

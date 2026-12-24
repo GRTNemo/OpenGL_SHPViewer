@@ -18,6 +18,7 @@ namespace
 		World::BuildingRecord record;
 		std::vector<glm::dvec2> points;
 		std::vector<uint16_t> rings, indices;
+		double area = 0.0; // 바닥 넓이 (㎡)
 		double size = 0.0; // 바닥 넓이의 제곱근과 높이 중 큰 값 (m)
 	};
 
@@ -124,8 +125,26 @@ namespace
 		if (points.size() > 65000 || out.indices.size() > 65535) return "삼각형이 너무 많음";
 		out.points.resize(points.size());
 		for (size_t i = 0; i < points.size(); i++) out.points[i] = Geo::LonLatToTile(Geo::Tm5186().Inverse({ points[i].x + cx, points[i].y + cy }), World::kBuildingMaxZoom);
+		out.area = area;
 		out.size = (std::max)(std::sqrt((std::max)(area, 0.0)), static_cast<double>(out.record.height));
 		return "";
+	}
+
+	// 건물 대신 대지 전체를 그린 도형인지. 기록된 건축면적보다 10배 넘게 크면서 안에 다른 건물이 여럿 있거나 지나치게 넓은 것
+	// (넓기만 하고 안이 빈 것은 부속 건물의 면적이 적힌 경기장 같은 실제 건물일 수 있어 남겨 둠)
+	bool IsWholeSite(const Building& building, double recordedArea, const std::vector<std::unique_ptr<Building>>& others)
+	{
+		if (building.area < 5000.0 || (recordedArea > 0.0 && building.area < recordedArea * 10.0)) return false;
+		if (recordedArea > 0.0 && building.area > 60000.0) return true;
+		const std::vector<glm::dvec2> outline(building.points.begin(), building.points.begin() + building.rings[0]);
+		int32_t count = 0;
+		for (const auto& other : others) {
+			if (other.get() == &building || other->area > building.area * 0.5) continue;
+			glm::dvec2 center(0.0);
+			for (const glm::dvec2& p : other->points) center += p / static_cast<double>(other->points.size());
+			if (IsInside(outline, center) && ++count >= 3) return true;
+		}
+		return false;
 	}
 
 	void StoreTile(TileStore& store, int32_t z, int32_t x, int32_t y, std::vector<const Building*>& buildings)
@@ -151,6 +170,28 @@ namespace
 	}
 }
 
+// 이미 만든 타일 파일에서 범위 안의 건물만 다시 만든다. 땅 높이는 저장된 지형을 쓴다
+void UpdateBuildings(Options options, TileStore& store)
+{
+	const int32_t top = World::kBuildingMinZoom, zoom = World::kBuildingMaxZoom, scale = 1 << (zoom - top);
+	const glm::ivec2 first(glm::floor(Geo::LonLatToTile({ options.box[0], options.box[3] }, top))), last(glm::floor(Geo::LonLatToTile({ options.box[2], options.box[1] }, top)));
+	// 넓은 타일에서 다른 건물이 빠지지 않도록 가장 넓은 건물 타일의 경계까지 넓힘
+	glm::dvec2 northWest = Geo::TileToLonLat(glm::dvec2(first) + 1e-6, top), southEast = Geo::TileToLonLat(glm::dvec2(last) + 1.0 - 1e-6, top);
+	options.box[0] = northWest.x; options.box[1] = southEast.y; options.box[2] = southEast.x; options.box[3] = northWest.y;
+
+	HeightLevel ground(World::kTerrainMaxZoom);
+	std::vector<uint8_t> data;
+	for (int32_t y = first.y * scale - 1; y <= (last.y + 1) * scale; y++) for (int32_t x = first.x * scale - 1; x <= (last.x + 1) * scale; x++) { // 경계에 걸친 건물이 있어 한 장씩 더 읽음
+		World::TerrainTile tile;
+		if (!store.Get(World::TileId(World::TileLayer::Terrain, World::kTerrainMaxZoom, x, y), data)) continue;
+		if (!World::DecodeTerrain(data.data(), data.size(), tile)) throw std::runtime_error("지형 타일을 읽을 수 없음");
+		HeightLevel::Block& block = ground.Add(x, y);
+		for (int32_t row = 0; row < HeightLevel::kBlock; row++) for (int32_t column = 0; column < HeightLevel::kBlock; column++) block[row * HeightLevel::kBlock + column] = World::PackHeight(tile.Height(column, row));
+	}
+	for (int32_t z = top; z <= zoom; z++) for (int32_t y = first.y << (z - top); y < (last.y + 1) << (z - top); y++) for (int32_t x = first.x << (z - top); x < (last.x + 1) << (z - top); x++) store.Delete(World::TileId(World::TileLayer::Building, z, x, y));
+	ConvertBuildings(options, store, ground);
+}
+
 void ConvertBuildings(const Options& options, TileStore& store, const HeightLevel& ground)
 {
 	StepTimer timer;
@@ -160,7 +201,7 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 	// 1. 건물마다 속할 타일과 높이를 정함
 	std::vector<std::unique_ptr<ShapeFile>> files;
 	std::vector<Entry> entries;
-	std::ofstream failed(std::filesystem::path(options.output).replace_extension(L".failed.csv"), std::ios::binary);
+	std::ofstream failed(std::filesystem::path(options.output).replace_extension(options.isUpdate ? L".update.failed.csv" : L".failed.csv"), std::ios::binary);
 	failed << "\xEF\xBB\xBF파일,레코드,이유\n";
 	std::mutex failedMutex;
 	std::atomic<uint64_t> failedCount{ 0 }, sourceCount[3]{}, read{ 0 };
@@ -174,6 +215,7 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 		const ShapeFile& file = *files.back();
 		const size_t source = files.size() - 1;
 		if (!file.isValid) throw std::runtime_error("건물 파일을 읽을 수 없음: " + path.string());
+		if (options.isUpdate && store.SourceRecords(static_cast<int32_t>(source)) > file.Count()) throw std::runtime_error("건물이 지워져 레코드 번호가 바뀜. 전체를 다시 변환해야 함");
 		store.SetSource(static_cast<int32_t>(source), "building", reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()), std::filesystem::file_size(path), std::filesystem::last_write_time(path).time_since_epoch().count(), file.Count());
 		const int32_t heightField = file.Field("HEIGHT"), floorField = file.Field("GRND_FLR"), usageField = file.Field("USABILITY");
 		std::mutex entryMutex;
@@ -234,6 +276,17 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 			tileOf.push_back({ entry.tileX, entry.tileY });
 			buildings.push_back(std::move(building));
 		}
+		std::vector<size_t> sites;
+		for (size_t i = 0; i < buildings.size(); i++) {
+			if (buildings[i]->area < 5000.0) continue;
+			const World::BuildingRecord& record = buildings[i]->record;
+			const ShapeFile& file = *files[record.sourceId];
+			if (IsWholeSite(*buildings[i], file.Number(record.recordId, file.Field("ARCHAREA")), buildings)) sites.push_back(i);
+		}
+		for (size_t i = sites.size(); i-- > 0; ) {
+			fail(buildings[sites[i]]->record.sourceId, buildings[sites[i]]->record.recordId, "건물이 아니라 대지 전체를 그린 도형");
+			buildings.erase(buildings.begin() + sites[i]); tileOf.erase(tileOf.begin() + sites[i]);
+		}
 		stored += buildings.size();
 		static const double minimumSize[4] = { 0.0, 13.0, 28.0, 60.0 }; // 줌 15, 14, 13, 12에 넣을 건물의 최소 크기 (m)
 		for (int32_t shift = 0; shift <= zoom - World::kBuildingMinZoom; shift++) {
@@ -243,8 +296,10 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 		}
 		if (++done % 200 == 0) { printf("  건물 타일 %zu / %zu 묶음\n", done.load(), groups.size() - 1); fflush(stdout); }
 	});
-	store.SetMeta("buildings", std::to_string(stored.load()));
-	store.SetMeta("failedBuildings", std::to_string(failedCount.load()));
+	if (!options.isUpdate) { // 일부만 고쳤을 때 전체 개수는 처음 변환한 값을 그대로 둠
+		store.SetMeta("buildings", std::to_string(stored.load()));
+		store.SetMeta("failedBuildings", std::to_string(failedCount.load()));
+	}
 	printf("  저장한 건물 %llu동, 실패 %llu동, 타일 %llu장\n", static_cast<unsigned long long>(stored), static_cast<unsigned long long>(failedCount), static_cast<unsigned long long>(tileCount));
 	timer.Print("건물 타일 저장");
 }

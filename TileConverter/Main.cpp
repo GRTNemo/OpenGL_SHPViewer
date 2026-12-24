@@ -27,14 +27,24 @@ int wmain(int argc, wchar_t** argv)
 		else if (argument == L"--elevation" && i + 1 < argc) options.elevation = argv[++i];
 		else if (argument == L"--no-building") options.isBuilding = false;
 		else if (argument == L"--force") isForced = true;
+		else if (argument == L"--update") options.isUpdate = true;
 		else paths.push_back(argument);
 	}
 	if (paths.size() != 2 || options.box[0] >= options.box[2] || options.box[1] >= options.box[3]) {
-		printf("사용법: TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--elevation 고도.bin] [--no-building] [--force]\n");
+		printf("사용법: TileConverter <shp 폴더> <결과.tiles> [--box 경도최소 위도최소 경도최대 위도최대] [--threads 개수] [--elevation 고도.bin] [--no-building] [--force] [--update]\n  --update: 이미 만든 타일 파일에서 --box 안의 건물만 다시 만듦\n");
 		return 1;
 	}
 	options.shpRoot = paths[0]; options.output = paths[1];
 	try {
+		if (options.isUpdate) {
+			if (!std::filesystem::exists(options.output)) throw std::runtime_error("고칠 타일 파일이 없음");
+			StepTimer total;
+			TileStore store(reinterpret_cast<const char*>(options.output.u8string().c_str()), true);
+			UpdateBuildings(options, store);
+			store.Finish();
+			total.Print("전체");
+			return 0;
+		}
 		// 원본 목록을 문자열로 만들어 지난 변환과 비교
 		std::string signature = "v3";
 		if (!options.elevation.empty()) signature += "|" + std::to_string(std::filesystem::file_size(options.elevation));

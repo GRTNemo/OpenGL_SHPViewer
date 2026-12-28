@@ -951,6 +951,7 @@ void CSHPViewerStudyView::CheckRebuild()
 	m_panelLeft.m_pageWorld.SetRebuilding(false);
 	if (exitCode == 0) {
 		m_world.GetScene().ReloadBuildings();
+		m_content.GetPhysics().ReloadBuildings();
 		if (!m_content.IsRunning() && m_measure.GetCurrent() == MeasureTool::Kind::None) ShowPickedInfo({}); // 고치기 전의 건물 정보는 닫음
 		m_measure.OnBuildingsChanged();
 	}

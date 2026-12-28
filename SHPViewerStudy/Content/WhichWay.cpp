@@ -139,8 +139,8 @@ class WhichWay : public Content
 		host.GetItems().Add(result);
 
 		// 두 선이 모두 보이는 높이로 올라감
-		glm::dvec2 guessEnd  = ContentHost::MoveTo(from, guess, distance);
-		glm::dvec2 answerEnd = ContentHost::MoveTo(from, m_answer, distance);
+		glm::dvec2 guessEnd  = ContentHost::GetMovedLonLat(from, guess, distance);
+		glm::dvec2 answerEnd = ContentHost::GetMovedLonLat(from, m_answer, distance);
 		glm::dvec2 southWest = glm::min(from, glm::min(guessEnd, answerEnd));
 		glm::dvec2 northEast = glm::max(from, glm::max(guessEnd, answerEnd));
 		glm::dvec2 middle    = (southWest + northEast) * 0.5;

@@ -37,6 +37,15 @@ struct ContactEvent
 	int32_t GetOther(int32_t id) const { return first == id ? second : first; } // 이 물체와 닿은 상대 물체 번호
 };
 
+// 광선이 처음 닿은 곳
+struct RayHit
+{
+	bool       isHit   = false; // 닿은 것이 있는지
+	double     ratio   = 1.0;   // 출발점에서 닿은 곳까지의 비율 (0~1). 닿지 않으면 1
+	int32_t    shapeId = 0;     // 닿은 물체 번호. 땅·건물은 0
+	glm::dvec3 lonLat{ 0.0 };   // 닿은 곳 (닿았을 때만)
+};
+
 // 걷는 캐릭터의 성질
 struct CharacterInfo
 {
@@ -73,22 +82,23 @@ public:
 	// AddGround와 같지만 뒤에서 읽어 화면이 멈추지 않음. 움직이는 물체 둘레를 매 프레임 불러도 됨
 	void ExtendGround(double longitude, double latitude, double radius);
 	bool HasGround(double longitude, double latitude) const; // 이 지점의 땅이 들어 있는지
+	void ReloadBuildings();                                  // 건물 타일이 바뀌었으면 넣어 둔 건물을 뒤에서 다시 읽음
 
-	// GetItems().Add로 만든 물체를 움직이게 함. 물체가 너무 많으면(땅 포함 8192개) false
+	// GetItems().Add로 만든 물체를 움직이게 함. 부피가 없는 모양이거나 물체가 너무 많으면(땅 포함 8192개) false
 	bool AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info);
-	void Remove(int32_t shapeId);                                // 물체나 캐릭터를 계산에서 뺌
+	void Remove(int32_t shapeId);                                // 물체나 캐릭터를 계산에서만 뺌. GetItems().Remove로 지우면 저절로 빠짐
 	void Push(int32_t shapeId, const glm::vec3& velocityChange); // (동, 북, 위) m/s 만큼 속도를 바꿈
 	glm::vec3 GetVelocity(int32_t shapeId) const;                // (동, 북, 위) m/s
 	bool IsMoving(int32_t shapeId) const;                        // 멈춰서 계산을 쉬고 있으면 false
 	void Update(double seconds, World::Objects& objects);        // 계산한 위치를 물체에 반영. 계산 간격 사이의 위치는 앞뒤 결과를 이어서 구함
 	std::vector<ContactEvent> TakeContacts();                    // 지난번 이후 닿거나 떨어진 물체들
-	// 두 지점 사이에서 처음 막히는 곳까지의 비율 (0~1). 막히지 않으면 1. 감지 영역과 캐릭터는 무시
-	double Raycast(const glm::dvec3& from, const glm::dvec3& to) const;
+	// 두 지점 사이에서 처음 막히는 곳. 감지 영역, 캐릭터, ignoredId 물체는 지나감
+	RayHit Raycast(const glm::dvec3& from, const glm::dvec3& to, int32_t ignoredId = 0) const;
 
 	// 걷는 캐릭터. 물체 하나(shapeId)의 가운데가 캡슐 가운데를 따라감. 캐릭터끼리는 부딪히지 않음
 	bool AddCharacter(int32_t shapeId, const glm::dvec3& feet, const CharacterInfo& info = {});
 	void MoveCharacter(int32_t shapeId, const glm::vec2& velocity); // 걸을 속도 (동, 북) m/s. 다시 정할 때까지 유지
-	bool Jump(int32_t shapeId, float speed = 4.5f);                 // 땅을 딛고 있을 때만 뛰고 true
+	bool Jump(int32_t shapeId, float speed = 4.5f);                 // 땅을 딛고 있을 때만 뛰고 true. 한 번 뛸 때 한 번만 true
 	void PlaceCharacter(int32_t shapeId, const glm::dvec3& feet);   // 바로 옮김
 	CharacterState GetCharacter(int32_t shapeId) const;             // 화면에 보이는 위치 기준
 

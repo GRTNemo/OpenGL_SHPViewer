@@ -26,11 +26,10 @@ namespace
 // 위에서 내려다보아 처음 닿는 곳. 땅이 아직 없으면 지형 높이
 glm::dvec3 Walker::FindFloor(ContentHost& host, double longitude, double latitude) const
 {
-	const double ground   = host.GetGroundHeight(longitude, latitude);
-	const double top      = ground + 700.0; // 내려다보기 시작하는 높이
-	const double bottom   = ground - 50.0;
-	const double hitRatio = host.GetPhysics().Raycast({ longitude, latitude, top }, { longitude, latitude, bottom });
-	return { longitude, latitude, (hitRatio < 1.0 ? top + (bottom - top) * hitRatio : ground) + 0.05 };
+	const double ground = host.GetGroundHeight(longitude, latitude);
+	// 700m 위에서 내려다봄
+	const RayHit hit = host.GetPhysics().Raycast({ longitude, latitude, ground + 700.0 }, { longitude, latitude, ground - 50.0 }, GetId());
+	return { longitude, latitude, (hit.isHit ? hit.lonLat.z : ground) + 0.05 };
 }
 
 // 사람을 만들어 땅 위에 세우고 카메라가 따라가게 함

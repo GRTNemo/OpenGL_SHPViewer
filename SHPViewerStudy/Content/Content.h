@@ -58,8 +58,9 @@ public:
 	World::WorldScene&    GetScene();
 	World::WorldSettings& GetSettings(); // 지도 종류, 시각, 그릴 범위 등. 바꾼 뒤 GetScene().ApplySettings()
 	void SetArea(double west, double south, double east, double north, int32_t maxZoom = 19); // 필요한 타일만 읽도록 범위와 가장 자세한 줌을 정함
+	// 카메라를 바로 옮기거나 날아가게 함. 물체를 따라가던 것은 끝남. height: 해발(m), tilt: 0 아래 ~ 90 수평
 	void SetCamera(double longitude, double latitude, double height, double heading, double tilt);
-	// 그 자리로 날아감. height: 해발(m), tilt: 0 아래 ~ 90 수평
+	// onArrive: 도착하면 부르는 함수. seconds가 0이어도 다음 프레임에 부름
 	void FlyTo(double longitude, double latitude, double height, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr);
 	// 그 지점을 distance만큼 떨어져서 바라봄
 	void FlyAround(double longitude, double latitude, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr);
@@ -71,12 +72,12 @@ public:
 	// ---- 거리와 방위 (타원체 기준) ----
 	static double GetDistance(const glm::dvec2& from, const glm::dvec2& to);            // 두 경위도 사이의 땅 위 거리(m)
 	static double GetAzimuth(const glm::dvec2& from, const glm::dvec2& to);             // 북쪽이 0, 시계 방향
-	static glm::dvec2 MoveTo(const glm::dvec2& from, double azimuth, double distance);  // 그 방위로 distance만큼 간 곳
+	static glm::dvec2 GetMovedLonLat(const glm::dvec2& from, double azimuth, double distance); // 그 방위로 distance(m)만큼 간 곳. 음수면 반대쪽
 	static glm::dvec3 GetOffset(const glm::dvec3& from, const glm::dvec3& eastNorthUp); // 그 자리의 동·북·위로 몇 m 옮긴 곳 (수 km 안에서)
 	static std::vector<glm::dvec3> GetPath(const glm::dvec2& from, double azimuth, double distance, double height, int32_t count); // 선을 그릴 점들
 
 	// ---- 올리는 것과 물리 ----
-	World::Objects&        GetItems();
+	World::Objects&        GetItems();  // 여기서 물체를 지우면 물리 계산에서도 빠짐
 	World::BuildingStyles& GetStyles(); // 건물별 색·숨김. 콘텐츠를 시작할 때는 비어 있고, 끝나면 전 상태로 돌아감
 	Physics&               GetPhysics() { return m_physics; }
 
@@ -90,7 +91,7 @@ public:
 
 	// ---- 프로그램이 부르는 부분 ----
 	bool Run(size_t index); // 목록의 index번째 콘텐츠를 시작
-	void Stop();            // 콘텐츠가 스스로 끝낼 때도 부름
+	void Stop(const std::wstring& reason = L""); // 콘텐츠가 스스로 끝낼 때도 부름. reason: 끝난 뒤 왼쪽 패널에 남길 글
 	bool IsRunning() const { return m_content != nullptr; }
 	void Update(double seconds);
 	bool OnClick(const World::PickResult& pick);
@@ -137,12 +138,15 @@ private:
 
 	void Apply(const Pose& pose);                 // 카메라를 바로 옮김
 	void UpdateFollow(double seconds);            // 따라가는 카메라를 한 프레임 옮김
-	void Call(const std::function<void()>& work); // 콘텐츠의 함수를 부름
+	void EndFollow();                             // 물체를 따라가고 있으면 끝냄
+	void CheckGlobe();                            // 사용자가 평면·지구를 바꿨으면 기억
+	void Call(const std::function<void()>& work); // 콘텐츠의 함수를 부름. 오류가 나면 콘텐츠를 끝냄
 
 	WorldMode& m_world;                       // 3D 지도 화면
 	std::unique_ptr<Content> m_content;       // 실행 중인 콘텐츠. 없으면 nullptr
 	int32_t   m_callDepth       = 0;          // 콘텐츠의 함수가 실행되는 중이면 0보다 큼
 	bool      m_isStopRequested = false;      // 콘텐츠의 함수가 끝나면 콘텐츠를 끝낼지
+	std::wstring m_stopReason;                // 끝낼 때 왼쪽 패널에 남길 글
 	Physics   m_physics;                      // 물리 계산
 	Flight    m_flight;                       // 날아가는 카메라
 	Following m_following;                    // 따라다니는 카메라
@@ -150,4 +154,8 @@ private:
 	World::WorldSettings  m_savedSettings;    // 콘텐츠를 시작하기 전의 지도 설정
 	World::BuildingStyles m_savedStyles;      // 콘텐츠를 시작하기 전의 건물 색·숨김
 	Pose      m_savedPose{};                  // 콘텐츠를 시작하기 전의 카메라
+	double    m_savedFovY       = 45.0;       // 콘텐츠를 시작하기 전의 시야각 (도)
+	double    m_savedClearance  = 0.0;        // 물체를 따라가기 전의 카메라 최소 높이 (m)
+	bool      m_wasGlobe        = false;      // 콘텐츠를 시작할 때 지구였는지
+	bool      m_isGlobe         = false;      // 콘텐츠가 마지막으로 두고 간 평면·지구 설정
 };

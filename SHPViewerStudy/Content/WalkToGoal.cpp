@@ -51,7 +51,7 @@ class WalkToGoal : public Content
 		ring.width = 6.0f;
 		ring.color = { 0.98f, 0.62f, 0.10f, 1.0f };
 		for (int32_t i = 0; i <= 48; i++)
-			ring.points.push_back(glm::dvec3(ContentHost::MoveTo({ goal.longitude, goal.latitude }, i * 7.5, kReach), 0.0));
+			ring.points.push_back(glm::dvec3(ContentHost::GetMovedLonLat({ goal.longitude, goal.latitude }, i * 7.5, kReach), 0.0));
 		host.GetItems().Add(ring);
 
 		World::Line beam; // 멀리서도 보이는 90m 기둥
@@ -82,7 +82,7 @@ class WalkToGoal : public Content
 		// 출발점 앞에 차고 놀 공
 		const double azimuth = ContentHost::GetAzimuth({ kLongitude, kLatitude }, { goal.longitude, goal.latitude });
 		for (int32_t i = 0; i < 5; i++) {
-			glm::dvec2 place = ContentHost::MoveTo(ContentHost::MoveTo({ kLongitude, kLatitude }, azimuth, 6.0 + i), azimuth + 90.0, (i - 2) * 1.6);
+			glm::dvec2 place = ContentHost::GetMovedLonLat(ContentHost::GetMovedLonLat({ kLongitude, kLatitude }, azimuth, 6.0 + i), azimuth + 90.0, (i - 2) * 1.6);
 			World::Shape ball;
 			ball.kind   = World::ShapeKind::Sphere;
 			ball.size   = glm::vec3(0.8f);

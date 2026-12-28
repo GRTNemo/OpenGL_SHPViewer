@@ -32,8 +32,22 @@ float ContentHost::GetGroundHeight(double longitude, double latitude)
 // 카메라 조작 방법을 바꿈. 따라다니던 것은 끝냄
 void ContentHost::SetControl(CameraControl control)
 {
+	if (m_following.shapeId) GetSettings().minClearance = m_savedClearance;
 	m_following.shapeId = 0;
 	m_world.SetControl(control == CameraControl::Follow ? CameraControl::Free : control);
+}
+
+// 카메라를 다른 곳으로 옮길 때 따라가던 것을 끝냄
+void ContentHost::EndFollow()
+{
+	if (m_following.shapeId) SetControl(CameraControl::Free);
+}
+
+// 콘텐츠의 함수 밖에서 평면·지구가 바뀌었으면 사용자가 바꾼 것이므로, 콘텐츠를 끝낸 뒤에도 그대로 둠
+void ContentHost::CheckGlobe()
+{
+	if (GetSettings().isGlobe == m_isGlobe) return;
+	m_isGlobe = m_savedSettings.isGlobe = GetSettings().isGlobe;
 }
 
 // 왼쪽 패널의 글을 바꿈
@@ -48,6 +62,18 @@ void ContentHost::SetButtons(const std::vector<std::wstring>& names)
 	if (m_onButtons) m_onButtons(names);
 }
 
+// work를 실행하고, 오류가 나면 기록한 뒤 이유를 돌려줌. 오류가 없으면 빈 글
+static std::wstring Try(const std::function<void()>& work)
+{
+	std::wstring error;
+	try { work(); return error; }
+	catch (const std::exception& exception) { error = CA2W(exception.what()); }
+	catch (...) {}
+	if (error.empty()) error = L"알 수 없는 오류";
+	World::Log("content: 오류: " + std::string(CW2A(error.c_str())));
+	return error;
+}
+
 // 지금 설정과 카메라를 기억해 두고 콘텐츠를 시작
 bool ContentHost::Run(size_t index)
 {
@@ -55,16 +81,24 @@ bool ContentHost::Run(size_t index)
 	Stop();
 	if (index >= GetContentList().size()) return false;
 
+	// 만들지 못하면 바꾼 것이 없는 채로 그만둠
+	std::unique_ptr<Content> content;
+	std::wstring error = Try([&] { content = GetContentList()[index].make(); });
+	if (!error.empty()) { SetMessage(L"콘텐츠를 시작하지 못했습니다.\n" + error); return false; }
+
 	// 끝날 때 되돌릴 것을 저장
 	const World::WorldCamera& camera = GetScene().GetCamera();
 	m_savedPose     = { camera.m_longitude, camera.m_latitude, camera.m_height, camera.m_heading, camera.m_tilt };
+	m_savedFovY     = camera.m_fovY;
 	m_savedSettings = GetSettings();
+	m_wasGlobe      = m_isGlobe = GetSettings().isGlobe;
 	m_savedStyles   = GetStyles();
 	GetStyles().Restore({});
+	GetScene().Select({});
 
-	// 만들어서 시작
+	// 시작
 	SetMessage(GetContentList()[index].description);
-	m_content = GetContentList()[index].make();
+	m_content = std::move(content);
 	Call([this] {
 		m_content->Start(*this);
 		GetScene().ApplySettings();
@@ -75,10 +109,19 @@ bool ContentHost::Run(size_t index)
 // 콘텐츠의 함수를 부름. 그 안에서 Stop을 부르면 함수가 끝난 뒤에 끝냄 (실행 중인 콘텐츠를 지우지 않기 위해)
 void ContentHost::Call(const std::function<void()>& work)
 {
+	if (m_callDepth == 0) CheckGlobe();
 	m_callDepth++;
-	work();
+	const std::wstring error = Try(work);
 	m_callDepth--;
-	if (m_callDepth == 0 && m_isStopRequested) Stop();
+
+	// 오류가 난 콘텐츠는 상태를 믿을 수 없으므로 끝냄. 뷰어는 계속 씀
+	if (!error.empty()) {
+		m_isStopRequested = true;
+		m_stopReason      = L"콘텐츠에 오류가 나서 끝냈습니다.\n" + error;
+	}
+	if (m_callDepth > 0) return;
+	m_isGlobe = GetSettings().isGlobe;
+	if (m_isStopRequested) Stop(m_stopReason);
 }
 
 // 지도를 누른 것을 콘텐츠에 알림. 콘텐츠가 썼으면 true
@@ -96,16 +139,23 @@ void ContentHost::OnButton(int32_t index)
 }
 
 // 콘텐츠를 끝내고 지도를 시작하기 전으로 되돌림
-void ContentHost::Stop()
+void ContentHost::Stop(const std::wstring& reason)
 {
 	if (!m_content) return;
-	if (m_callDepth > 0) { m_isStopRequested = true; return; } // 콘텐츠의 함수가 끝난 뒤 Call에서 다시 부름
+	if (m_callDepth > 0) { // 콘텐츠의 함수가 끝난 뒤 Call에서 다시 부름
+		m_isStopRequested = true;
+		m_stopReason      = reason;
+		return;
+	}
+	CheckGlobe();
 
-	// 콘텐츠에 알린 뒤 없앰
+	// 콘텐츠에 알린 뒤 없앰. 이미 끝내는 중이므로 여기서 난 오류는 기록만 함
+	const std::wstring message = reason; // reason이 아래에서 지울 m_stopReason일 수 있음
 	m_callDepth++;
-	m_content->Stop(*this);
+	Try([this] { m_content->Stop(*this); });
 	m_callDepth--;
 	m_isStopRequested = false;
+	m_stopReason.clear();
 	m_content.reset();
 
 	// 콘텐츠가 만든 것을 치움
@@ -116,21 +166,22 @@ void ContentHost::Stop()
 	m_world.SetControl(CameraControl::Free);
 
 	// 저장해 둔 설정과 카메라로 되돌림
-	bool isGlobe = GetSettings().isGlobe; // 평면·지구 선택은 사용자가 바꾼 대로 둠
 	GetSettings() = m_savedSettings;
 	GetStyles().Restore(m_savedStyles);
-	GetSettings().isGlobe = isGlobe;
+	GetScene().Select({});
+	GetScene().GetCamera().m_fovY = m_savedFovY;
 	Apply(m_savedPose);
+	if (m_wasGlobe && !GetSettings().isGlobe) GetScene().ReturnToKorea(); // 해외에서 시작했는데 평면으로 바꿨으면 되돌아갈 곳이 없음
 	GetScene().ApplySettings();
 	SetButtons({});
-	SetMessage(L"");
+	SetMessage(message);
 	if (m_onStop) m_onStop();
 }
 
 // 매 프레임: 카메라 이동, 물리 계산, 충돌 알림, 콘텐츠, 따라가는 카메라 순서로 진행
 void ContentHost::Update(double seconds)
 {
-	if (!m_content) return;
+	if (!m_content || m_callDepth > 0) return; // 콘텐츠가 띄운 알림 창이 떠 있는 동안에는 타이머가 다시 불러도 멈춰 있음
 	seconds = (std::min)(seconds, 0.1); // 화면이 오래 멈췄다 돌아와도 한꺼번에 건너뛰지 않게
 
 	// 날아가는 카메라. 천천히 출발해 천천히 멈춤
@@ -194,6 +245,7 @@ glm::dvec2 ContentHost::GetMoveInput() const
 // 물체를 따라다니기 시작
 void ContentHost::Follow(int32_t shapeId, double lookHeight, double distance, double heading, double tilt)
 {
+	EndFollow(); // 다른 물체를 따라가고 있었으면 먼저 끝냄
 	m_flight.isActive = false;
 	m_world.SetControl(CameraControl::Follow);
 	m_world.m_followDistance = distance;
@@ -202,6 +254,8 @@ void ContentHost::Follow(int32_t shapeId, double lookHeight, double distance, do
 	m_following = {};
 	m_following.shapeId    = shapeId;
 	m_following.lookHeight = lookHeight;
+	m_savedClearance = GetSettings().minClearance;
+	GetSettings().minClearance = 0.5; // 낮은 물체를 따라갈 때 카메라가 들리지 않게
 	UpdateFollow(0.0);
 }
 
@@ -209,7 +263,7 @@ void ContentHost::Follow(int32_t shapeId, double lookHeight, double distance, do
 void ContentHost::UpdateFollow(double seconds)
 {
 	const World::Shape* shape = GetItems().GetShape(m_following.shapeId);
-	if (!shape) { m_following.shapeId = 0; SetControl(CameraControl::Free); return; } // 따라가던 물체를 지움
+	if (!shape) { SetControl(CameraControl::Free); return; } // 따라가던 물체를 지움
 	const World::WorldCamera& camera = GetScene().GetCamera();
 
 	// 계단이나 턱을 오를 때 화면이 튀지 않게 높이만 조금 늦게 따라감
@@ -226,7 +280,7 @@ void ContentHost::UpdateFollow(double seconds)
 
 	// 벽이나 땅에 가리면 바로 당기고, 트이면 천천히 물러남. 벽에 붙으면 벽 안쪽이 보이므로 0.3m 앞에서 멈춤
 	const double distance      = m_world.m_followDistance;
-	const double openRatio     = m_physics.Raycast(target, GetOffset(target, back * (distance + 0.3)));
+	const double openRatio     = m_physics.Raycast(target, GetOffset(target, back * (distance + 0.3)), m_following.shapeId).ratio; // 따라가는 물체 자신은 가리지 않음
 	const double clearDistance = (std::max)(openRatio * (distance + 0.3) - 0.3, 0.3);
 	double& seenDistance = m_following.seenDistance;
 	seenDistance = m_following.isFirst || clearDistance < seenDistance ? clearDistance
@@ -267,6 +321,7 @@ void ContentHost::SetArea(double west, double south, double east, double north, 
 // 날아가던 것을 멈추고 카메라를 바로 옮김
 void ContentHost::SetCamera(double longitude, double latitude, double height, double heading, double tilt)
 {
+	EndFollow();
 	m_flight.isActive = false;
 	Apply({ longitude, latitude, height, heading, tilt });
 }
@@ -274,6 +329,8 @@ void ContentHost::SetCamera(double longitude, double latitude, double height, do
 // 지금 자리에서 그 자리로 날아가기 시작
 void ContentHost::FlyTo(double longitude, double latitude, double height, double heading, double tilt, double seconds, std::function<void()> onArrive)
 {
+	EndFollow();
+
 	// 읽지 않는 곳에서 출발하면 보여 줄 것이 없으므로 바로 옮김
 	const World::WorldCamera& camera = GetScene().GetCamera();
 	const glm::dvec4& area = GetSettings().area; // (서, 남, 동, 북)
@@ -289,18 +346,14 @@ void ContentHost::FlyTo(double longitude, double latitude, double height, double
 		GetDistance({ camera.m_longitude, camera.m_latitude }, { longitude, latitude }) * 0.4 - (std::max)(camera.m_height, height));
 	m_flight.onArrive = std::move(onArrive);
 
-	// 시간이 0이면 바로 도착
-	if (seconds <= 0.0) {
-		m_flight.isActive = false;
-		Apply(m_flight.to);
-		if (auto arrived = std::move(m_flight.onArrive)) Call(arrived);
-	}
+	// 시간이 0이면 바로 옮김. onArrive는 늘 다음 Update에서 불러 부르는 순서가 바뀌지 않게 함
+	if (seconds <= 0.0) Apply(m_flight.to);
 }
 
 // 그 지점이 화면 가운데에 오는 자리를 구해 날아감
 void ContentHost::FlyAround(double longitude, double latitude, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive)
 {
-	glm::dvec2 eye = MoveTo({ longitude, latitude }, heading + 180.0, distance * std::sin(tilt * Geo::kDegToRad));
+	glm::dvec2 eye = GetMovedLonLat({ longitude, latitude }, heading + 180.0, distance * std::sin(tilt * Geo::kDegToRad));
 	FlyTo(eye.x, eye.y, GetGroundHeight(longitude, latitude) + distance * std::cos(tilt * Geo::kDegToRad), heading, tilt, seconds, std::move(onArrive));
 }
 
@@ -341,9 +394,10 @@ double ContentHost::GetDistance(const glm::dvec2& from, const glm::dvec2& to)
 	return 2.0 * radius * std::asin((std::min)(glm::length(GetLocalDirection(from, to)) / (2.0 * radius), 1.0));
 }
 
-// 그 방위로 distance(m)만큼 간 곳의 경위도
-glm::dvec2 ContentHost::MoveTo(const glm::dvec2& from, double azimuth, double distance)
+// 그 방위로 distance(m)만큼 간 곳의 경위도. 음수면 반대쪽으로 감
+glm::dvec2 ContentHost::GetMovedLonLat(const glm::dvec2& from, double azimuth, double distance)
 {
+	if (distance < 0.0) return GetMovedLonLat(from, azimuth + 180.0, -distance);
 	World::WorldFrame globe;
 	globe.m_isGlobe = true;
 
@@ -366,7 +420,7 @@ glm::dvec2 ContentHost::MoveTo(const glm::dvec2& from, double azimuth, double di
 std::vector<glm::dvec3> ContentHost::GetPath(const glm::dvec2& from, double azimuth, double distance, double height, int32_t count)
 {
 	std::vector<glm::dvec3> points{ { from, height } };
-	for (int32_t i = 1; i <= count; i++) points.push_back({ MoveTo(from, azimuth, distance * i / count), height });
+	for (int32_t i = 1; i <= count; i++) points.push_back({ GetMovedLonLat(from, azimuth, distance * i / count), height });
 	return points;
 }
 

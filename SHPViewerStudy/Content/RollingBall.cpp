@@ -91,7 +91,7 @@ public:
 		if (index == 0) Drop(host, kLongitude, kLatitude, host.GetGroundHeight(kLongitude, kLatitude), true);
 		if (index == 1) {
 			for (int32_t i = 0; i < 100; i++) {
-				glm::dvec2 place = ContentHost::MoveTo({ kLongitude, kLatitude }, i * 137.5, 12.0 * std::sqrt(i + 0.5)); // 해바라기 씨처럼 고르게
+				glm::dvec2 place = ContentHost::GetMovedLonLat({ kLongitude, kLatitude }, i * 137.5, 12.0 * std::sqrt(i + 0.5)); // 해바라기 씨처럼 고르게
 				Drop(host, place.x, place.y, host.GetGroundHeight(place.x, place.y), false);
 			}
 		}

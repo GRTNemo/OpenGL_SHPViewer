@@ -54,6 +54,7 @@ namespace World
 		Shape* GetShape(int32_t id) { return Find(m_shapes, id); }          // 없으면 nullptr. 고치면 다음 프레임에 반영
 		Line*  GetLine(int32_t id)  { return Find(m_lines, id); }
 		Label* GetLabel(int32_t id) { return Find(m_labels, id); }
+		bool   HasShape(int32_t id) const { return m_shapes.count(id) > 0; }
 		void   Remove(int32_t id)   { m_shapes.erase(id); m_lines.erase(id); m_labels.erase(id); m_isChanged = true; }
 		void   Clear()              { m_shapes.clear(); m_lines.clear(); m_labels.clear(); m_isChanged = true; }
 		bool   IsChanged() const    { return m_isChanged; } // 지난 프레임 뒤로 바뀐 것이 있는지

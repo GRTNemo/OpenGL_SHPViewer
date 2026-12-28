@@ -28,6 +28,7 @@ namespace World
 		double     detail         = 1.0;               // 클수록 자세한 타일을 멀리까지 사용
 		glm::dvec4 area{ -180.0, -90.0, 180.0, 90.0 }; // 그릴 범위 (서, 남, 동, 북). 콘텐츠에 필요한 곳만 읽을 때 좁힘
 		int32_t    maxZoom        = 19;                // 이보다 자세한 타일은 읽지 않음
+		double     minClearance   = 2.0;               // 카메라가 땅에서 떨어져 있을 최소 높이 (m)
 
 		bool IsInArea(const TileKey& key) const // 타일이 그릴 범위와 겹치는지
 		{
@@ -90,6 +91,7 @@ namespace World
 		HeightReader&  GetHeights()  { return m_heights; }      // 화면과 상관없는 정확한 땅 높이
 		bool IsBeyondHorizon(const glm::dvec3& world) const;    // 지구에 가려 안 보이는지
 		void ApplySettings();                                   // 설정을 바꾼 뒤 호출
+		void ReturnToKorea(); // 카메라가 평면 지도에 없는 곳에 있으면 한국으로 옮김
 		float      GetGroundHeight(double longitude, double latitude) const; // 지금 읽어 둔 가장 자세한 지형의 높이
 		PickResult Pick(double ndcX, double ndcY) const;        // 화면 위치(-1~1)에 보이는 지형·건물
 		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const; // 광선이 처음 만나는 지형·건물

@@ -184,6 +184,18 @@ namespace World
 			&m_poleProgram, &m_ambientProgram, &m_ambientApply }) program->Destroy();
 	}
 
+	// 카메라가 평면 지도에 없는 곳에 있으면 한국으로 옮김
+	void WorldScene::ReturnToKorea()
+	{
+		const bool isOutside = m_camera.m_longitude < 113.0 || m_camera.m_longitude > 145.0
+			|| m_camera.m_latitude < 23.0 || m_camera.m_latitude > 48.0;
+		if (!isOutside) return;
+		m_camera.m_longitude = 127.8;
+		m_camera.m_latitude  = 36.0;
+		m_camera.m_height    = 900000.0;
+		m_camera.m_heading   = m_camera.m_tilt = 0.0;
+	}
+
 	// 바뀐 설정을 좌표계와 카메라에 반영
 	void WorldScene::ApplySettings()
 	{
@@ -192,14 +204,7 @@ namespace World
 			m_patches.clear();
 			m_visibleBuildings.clear();
 			m_visibleTerrain.clear();
-			bool isOutside = m_camera.m_longitude < 113.0 || m_camera.m_longitude > 145.0
-				|| m_camera.m_latitude < 23.0 || m_camera.m_latitude > 48.0;
-			if (!m_frame.m_isGlobe && isOutside) { // 평면 지도는 한국 둘레만 있으므로 밖이면 한국으로
-				m_camera.m_longitude = 127.8;
-				m_camera.m_latitude  = 36.0;
-				m_camera.m_height    = 900000.0;
-				m_camera.m_heading   = m_camera.m_tilt = 0.0;
-			}
+			if (!m_frame.m_isGlobe) ReturnToKorea();
 		}
 		if (!m_frame.m_isGlobe) m_camera.m_height = (std::min)(m_camera.m_height, 2.0e6);
 		m_camera.Update(m_frame);
@@ -1167,7 +1172,7 @@ namespace World
 
 		m_camera.m_aspect = static_cast<double>(width) / height;
 		float ground = GetGroundHeight(m_camera.m_longitude, m_camera.m_latitude);
-		if (m_camera.m_height < ground + 2.0) m_camera.m_height = ground + 2.0; // 땅속으로 들어가지 않게
+		m_camera.m_height = (std::max)(m_camera.m_height, ground + m_settings.minClearance); // 땅속으로 들어가지 않게
 		m_camera.Update(m_frame);
 		m_drawnCamera = m_camera;
 		m_pixelsPerRadian = height / (2.0 * std::tan(m_camera.m_fovY * 0.5 * Geo::kDegToRad));

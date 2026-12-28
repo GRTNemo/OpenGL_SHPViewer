@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_precision.hpp>
@@ -40,29 +41,36 @@ namespace World
 		// ---- 건물 하나씩 ----
 		// 넓은 타일과 자세한 타일에서 같은 건물은 같은 번호
 		static uint64_t GetBuildingId(const BuildingRecord& record) { return static_cast<uint64_t>(record.sourceId) << 32 | record.recordId; }
-		void SetColor(uint64_t building, const glm::u8vec3& color) { m_single[building] = glm::u8vec4(color, kSolid); m_revision++; }
-		void Hide(uint64_t building)  { m_single[building] = glm::u8vec4(0, 0, 0, kHidden); m_revision++; }
-		void Reset(uint64_t building) { m_single.erase(building); m_revision++; }
-		void ResetAll()               { m_single.clear(); m_revision++; }
+		// 하나씩 숨긴 건물은 물리 계산에서도 부딪히지 않음
+		void SetColor(uint64_t building, const glm::u8vec3& color) { Set(building, glm::u8vec4(color, kSolid)); }
+		void Hide(uint64_t building)  { Set(building, glm::u8vec4(0, 0, 0, kHidden)); }
+		void Reset(uint64_t building) { if (m_hidden.erase(building)) m_hiddenRevision++; m_single.erase(building); m_revision++; }
+		void ResetAll()               { ShowHidden(); m_single.clear(); }
 		// 등급이 아니라 하나만 골라 숨겼는지
 		bool IsHiddenAlone(const BuildingRecord& record) const
 		{
-			auto found = m_single.find(GetBuildingId(record));
-			return found != m_single.end() && found->second.a == kHidden;
+			return m_hidden.count(GetBuildingId(record)) > 0;
 		}
 		// 하나씩 숨긴 건물을 모두 다시 보이게
 		void ShowHidden()
 		{
-			std::erase_if(m_single, [](const auto& item) { return item.second.a == kHidden; });
+			for (uint64_t building : m_hidden) m_single.erase(building);
+			m_hidden.clear();
+			m_hiddenRevision++;
 			m_revision++;
 		}
+
+		const std::unordered_set<uint64_t>& GetHidden() const { return m_hidden; } // 하나씩 숨긴 건물들
+		uint32_t GetHiddenRevision() const { return m_hiddenRevision; }            // 하나씩 숨긴 건물이 바뀔 때마다 커짐
 
 		// 전에 복사해 둔 상태로. 번호는 되돌리지 않아야 바뀐 것을 알 수 있음
 		void Restore(const BuildingStyles& saved)
 		{
-			const uint32_t nextRevision = m_revision + 1;
+			const uint32_t nextRevision       = m_revision + 1;
+			const uint32_t nextHiddenRevision = m_hiddenRevision + 1;
 			*this = saved;
-			m_revision = nextRevision;
+			m_revision       = nextRevision;
+			m_hiddenRevision = nextHiddenRevision;
 		}
 
 		// ---- 그리는 쪽에서 사용 ----
@@ -73,10 +81,21 @@ namespace World
 		int32_t FindClass(const BuildingRecord& record, const BuildingFacts* facts) const;    // 등급 번호. 없으면 -1
 
 	private:
+		// 건물 하나의 색이나 숨김을 정함
+		void Set(uint64_t building, const glm::u8vec4& style)
+		{
+			const bool isChanged = style.a == kHidden ? m_hidden.insert(building).second : m_hidden.erase(building) > 0;
+			if (isChanged) m_hiddenRevision++;
+			m_single[building] = style;
+			m_revision++;
+		}
+
 		BuildingField m_field = BuildingField::None;       // 색칠에 쓰는 속성
 		std::vector<Class> m_classes;                      // 등급. 자료 없음(높이는 추정한 높이)이 마지막
 		std::vector<float> m_limits;                       // 등급 사이의 경계값
 		std::unordered_map<uint64_t, glm::u8vec4> m_single; // 건물 번호 -> 하나씩 정한 색과 숨김
-		uint32_t m_revision = 1;                           // 바뀔 때마다 커지는 번호
+		std::unordered_set<uint64_t> m_hidden;              // m_single 중 숨긴 건물
+		uint32_t m_revision       = 1;                      // 바뀔 때마다 커지는 번호
+		uint32_t m_hiddenRevision = 1;                      // 하나씩 숨긴 건물이 바뀔 때마다 커지는 번호
 	};
 }

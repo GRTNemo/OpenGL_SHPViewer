@@ -1,5 +1,4 @@
 ﻿#include <pch.h>
-#include <set>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -20,6 +19,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -143,14 +143,22 @@ namespace
 			}
 		}
 
-		// 캐릭터를 없앨 때는 Jolt가 접촉이 끝난 것을 알리지 않으므로 직접 끝냄
-		void Forget(int32_t characterId)
+		// 물체나 캐릭터를 없앨 때 닿아 있던 것을 모두 끝냄. Jolt는 캐릭터면 알리지 않고, 물체면 다음 계산 때에야 알림
+		void Forget(int32_t shapeId)
 		{
 			std::lock_guard lock(m_mutex);
 			for (auto it = m_walking.begin(); it != m_walking.end();) {
-				if (std::get<0>(it->first) != characterId) { ++it; continue; }
+				const int32_t characterId = std::get<0>(it->first);
+				if (characterId != shapeId && it->second != shapeId) { ++it; continue; }
 				End(characterId, it->second);
 				it = m_walking.erase(it);
+			}
+			for (auto it = m_touching.begin(); it != m_touching.end();) {
+				const auto [first, second] = it->second;
+				if (first != shapeId && second != shapeId) { ++it; continue; }
+				End(first, second);
+				m_ended.erase(it->first);
+				it = m_touching.erase(it);
 			}
 		}
 
@@ -220,11 +228,70 @@ namespace
 		std::vector<Event> m_events;                                           // 아직 꺼내 가지 않은 일
 	};
 
-	// 광선이 감지 영역을 지나가게 함
-	struct NotSensor final : JPH::BodyFilter
+	// 광선이 감지 영역, 정해 준 물체 하나, 화면에서 막 지워 다음 Update에서 빠질 물체를 지나가게 함
+	struct RayFilter final : JPH::BodyFilter
 	{
-		bool ShouldCollideLocked(const JPH::Body& body) const override { return !body.IsSensor(); }
+		RayFilter(const World::Objects& items, int32_t ignoredId) : m_items(items), m_ignoredId(ignoredId) {}
+		bool ShouldCollideLocked(const JPH::Body& body) const override
+		{
+			const int32_t shapeId = GetShapeId(body.GetUserData());
+			return !body.IsSensor() && (shapeId == 0 || (shapeId != m_ignoredId && m_items.HasShape(shapeId)));
+		}
+		const World::Objects& m_items; // 화면에 있는 물체들
+		int32_t m_ignoredId;           // 지나갈 물체 번호. 0이면 없음
 	};
+
+	// 점들을 감싸는 볼록한 충돌 모양. 부피가 없으면 nullptr
+	JPH::ShapeRefC MakeHull(const JPH::Array<JPH::Vec3>& points)
+	{
+		JPH::Shape::ShapeResult result = JPH::ConvexHullShapeSettings(points, 0.01f).Create();
+		return result.HasError() ? nullptr : result.Get();
+	}
+
+	// 화면의 도형과 같은 충돌 모양. 가운데가 원점이고 위가 Z축. 부피가 없으면 nullptr
+	JPH::ShapeRefC MakeBodyShape(const World::Shape& shape)
+	{
+		constexpr int32_t kSides = 16; // 둥근 면을 나누는 수
+		const glm::vec3 halfSize = shape.size * 0.5f;
+		const float smallest = (std::min)({ halfSize.x, halfSize.y, halfSize.z });
+		if (smallest <= 0.0f) return nullptr;
+		const bool isRound = std::abs(halfSize.x - halfSize.y) < halfSize.x * 0.001f; // 위에서 볼 때 원인지
+
+		// 높이가 z(-1~1)이고 반지름이 radius(0~1)인 둘레의 점들
+		JPH::Array<JPH::Vec3> points;
+		auto addRing = [&](float z, float radius) {
+			for (int32_t i = 0; i < kSides; i++) {
+				const float angle = static_cast<float>(2.0 * Geo::kPi) * i / kSides;
+				points.push_back(ToJolt(halfSize * glm::vec3(std::cos(angle) * radius, std::sin(angle) * radius, z)));
+			}
+		};
+
+		switch (shape.kind) {
+		case World::ShapeKind::Sphere:
+			if (isRound && std::abs(halfSize.x - halfSize.z) < halfSize.x * 0.001f) return new JPH::SphereShape(halfSize.x);
+			for (int32_t i = 1; i < kSides / 2; i++) { // 찌그러진 공
+				const float angle = static_cast<float>(Geo::kPi) * i / (kSides / 2);
+				addRing(std::cos(angle), std::sin(angle));
+			}
+			points.push_back({ 0.0f, 0.0f, halfSize.z });
+			points.push_back({ 0.0f, 0.0f, -halfSize.z });
+			return MakeHull(points);
+		case World::ShapeKind::Cylinder:
+			if (isRound) { // Jolt의 원기둥은 Y축으로 서 있음
+				return new JPH::RotatedTranslatedShape(JPH::Vec3::sZero(), JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::JPH_PI * 0.5f),
+					new JPH::CylinderShape(halfSize.z, halfSize.x, (std::min)(0.05f, smallest * 0.5f)));
+			}
+			addRing(1.0f, 1.0f);
+			addRing(-1.0f, 1.0f);
+			return MakeHull(points);
+		case World::ShapeKind::Cone:
+			addRing(-1.0f, 1.0f);
+			points.push_back({ 0.0f, 0.0f, halfSize.z });
+			return MakeHull(points);
+		default:
+			return new JPH::BoxShape(ToJolt(halfSize), (std::min)(0.05f, smallest * 0.5f));
+		}
+	}
 }
 
 // Jolt 자료와 계산 중인 물체들
@@ -254,7 +321,20 @@ struct Physics::Simulation
 	std::string tileFile;            // 우리나라 타일 파일
 	std::string worldFile;           // 전 세계 타일 파일. 없으면 빈 글
 	std::set<int64_t> groundTiles;   // 이미 넣은 땅 타일 (읽는 중인 것도 들어 있음)
-	std::set<int64_t> buildingTiles; // 이미 넣은 건물 타일 (읽는 중인 것도 들어 있음)
+
+	// 타일 하나의 건물들
+	struct BuildingGround
+	{
+		World::TileKey key;          // 타일 번호
+		JPH::BodyID    body;         // Jolt 물체 번호. 건물이 없거나 읽는 중이면 잘못된 번호
+		std::vector<uint64_t> ids;   // 이 타일에 든 건물 번호. 숨긴 것도 들어 있음
+	};
+	std::map<int64_t, BuildingGround> buildingTiles; // 타일 -> 이미 넣은 건물 (읽는 중인 것도 들어 있음)
+	const World::BuildingStyles* styles = nullptr;   // 화면의 건물 색·숨김
+	const World::Objects* items         = nullptr;   // 화면에 있는 물체들
+	std::unordered_set<uint64_t> hidden;             // 충돌 면에서 뺀 숨긴 건물. 뒤에서 읽는 동안에는 고치지 않음
+	uint32_t hiddenRevision    = 0;                  // hidden을 마지막으로 맞춘 번호
+	bool     isBuildingChanged = false;              // 건물 타일이 바뀌어 모두 다시 읽어야 하는지
 	bool isErrorLogged = false;      // 계산 오류를 이미 기록했는지. 한 번만 적음
 
 	// 물체의 위치와 회전
@@ -339,7 +419,7 @@ struct Physics::Simulation
 		return mesh;
 	}
 
-	// 타일 하나의 건물들
+	// 타일 하나의 건물들. 하나씩 숨긴 건물은 뺌
 	Mesh MakeBuildings(const World::TileKey& key, const World::BuildingData& data) const
 	{
 		const World::TilePatch patch = globe.MakePatch(key);
@@ -350,7 +430,11 @@ struct Physics::Simulation
 				0.5f + vertex.x * scale, 0.5f - vertex.y * scale, World::UnpackHeight(vertex.height))));
 			mesh.vertices.push_back(JPH::Float3(position.x, position.y, position.z));
 		}
-		for (size_t i = 0; i + 2 < data.indices.size(); i += 3) AddTriangle(mesh, data.indices[i], data.indices[i + 1], data.indices[i + 2]);
+		for (size_t i = 0; i + 2 < data.indices.size(); i += 3) {
+			const World::BuildingRecord& record = data.tile.records[data.vertices[data.indices[i]].index];
+			if (!hidden.empty() && hidden.count(World::BuildingStyles::GetBuildingId(record))) continue;
+			AddTriangle(mesh, data.indices[i], data.indices[i + 1], data.indices[i + 2]);
+		}
 		return mesh;
 	}
 
@@ -380,12 +464,45 @@ struct Physics::Simulation
 	// 읽어서 만든 충돌 면
 	struct Ground
 	{
-		std::vector<JPH::ShapeRefC> shapes; // 땅과 건물의 충돌 면
-		std::vector<int64_t> tiles;         // 땅이 들어 있는 타일
-		int32_t triangles = 0;              // 삼각형 수
+		// 타일 하나의 땅이나 건물
+		struct Piece
+		{
+			int64_t tile;              // 타일 번호 (TileKey::GetId)
+			bool    isBuilding;        // true면 건물, false면 땅
+			JPH::ShapeRefC shape;      // 충돌 면. 없으면 nullptr
+			std::vector<uint64_t> ids; // 타일에 든 건물 번호
+		};
+		std::vector<Piece> pieces;
+		int32_t triangles = 0;         // 삼각형 수
 	};
 	std::future<Ground> loading;  // 뒤에서 읽는 중인 땅
 	std::set<int64_t> readyTiles; // 실제로 들어간 땅 타일
+
+	// 숨긴 건물이나 건물 타일이 바뀌었으면 다시 읽을 타일을 찾음. 뒤에서 읽는 것이 없을 때만 부름
+	std::vector<Work> FindChangedBuildings()
+	{
+		std::vector<Work> works;
+		if (hiddenRevision == styles->GetHiddenRevision() && !isBuildingChanged) return works;
+		std::unordered_set<uint64_t> previous = std::exchange(hidden, styles->GetHidden());
+		for (const auto& [tile, building] : buildingTiles) {
+			const bool isChanged = isBuildingChanged || std::any_of(building.ids.begin(), building.ids.end(),
+				[&](uint64_t id) { return previous.count(id) != hidden.count(id); });
+			if (isChanged) works.push_back({ building.key, false, true });
+		}
+		hiddenRevision    = styles->GetHiddenRevision();
+		isBuildingChanged = false;
+		return works;
+	}
+
+	// 타일들을 뒤에서 읽기 시작. 다 읽은 것은 Update에서 넣음
+	void StartLoading(std::vector<Work> works)
+	{
+		if (works.empty()) return;
+		loading = std::async(std::launch::async, [this, works = std::move(works)] {
+			std::atomic<size_t> next{ 0 };
+			return Load(works, next);
+		});
+	}
 
 	// 둘레(radius m) 안에서 아직 넣지 않은 타일을 찾아 넣은 것으로 표시
 	std::vector<Work> FindMissingTiles(double longitude, double latitude, double radius, bool hasBuildings)
@@ -399,7 +516,7 @@ struct Physics::Simulation
 			for (int32_t x = static_cast<int32_t>(std::floor(center.x - reach)); x <= center.x + reach; x++) {
 				World::TileKey key{ World::kTerrainMaxZoom, x, y };
 				bool isGround   = groundTiles.insert(key.GetId()).second;
-				bool isBuilding = hasBuildings && buildingTiles.insert(key.GetId()).second;
+				bool isBuilding = hasBuildings && buildingTiles.try_emplace(key.GetId(), BuildingGround{ key }).second;
 				if (isGround || isBuilding) works.push_back({ key, isGround, isBuilding });
 			}
 		}
@@ -414,7 +531,12 @@ struct Physics::Simulation
 		auto loadBuilding = World::MakeBuildingLoader(tileFile);
 		for (size_t i = next++; i < works.size(); i = next++) {
 			const World::TileKey key = works[i].key;
-			std::vector<Mesh> meshes;
+
+			// 충돌 면을 만들어 결과에 더함
+			auto addPiece = [&](Mesh mesh, bool isBuilding, std::vector<uint64_t> ids) {
+				result.triangles += static_cast<int32_t>(mesh.triangles.size());
+				result.pieces.push_back({ key.GetId(), isBuilding, MakeShape(std::move(mesh)), std::move(ids) });
+			};
 
 			// 땅. 화면처럼 자료가 있는 상위 타일을 씀
 			if (works[i].isGround) {
@@ -424,35 +546,58 @@ struct Physics::Simulation
 					source = source.GetParent();
 					terrain = loadTerrain(source);
 				}
-				meshes.push_back(MakeTerrain(key, terrain.get(), source));
-				result.tiles.push_back(key.GetId());
+				addPiece(MakeTerrain(key, terrain.get(), source), false, {});
 			}
 
-			// 건물
+			// 건물. 모두 숨겨 삼각형이 없어도 넣어야 전에 넣은 것을 지울 수 있음. 읽지 못하면 전의 것을 그대로 둠
 			if (works[i].isBuilding) {
-				if (auto buildings = loadBuilding(key)) meshes.push_back(MakeBuildings(key, *buildings));
-			}
-
-			// 충돌 면
-			for (Mesh& mesh : meshes) {
-				result.triangles += static_cast<int32_t>(mesh.triangles.size());
-				if (JPH::ShapeRefC shape = MakeShape(std::move(mesh))) result.shapes.push_back(shape);
+				if (auto buildings = loadBuilding(key)) {
+					std::vector<uint64_t> ids;
+					for (const World::BuildingRecord& record : buildings->tile.records) ids.push_back(World::BuildingStyles::GetBuildingId(record));
+					addPiece(MakeBuildings(key, *buildings), true, std::move(ids));
+				}
 			}
 		}
 		return result;
 	}
 
-	// 만들어 둔 충돌 면을 물리 세계에 고정된 물체로 넣음
-	void Insert(const Ground& ground)
+	// Jolt 물체를 없애고, 그 위에 얹혀 쉬던 물체가 떨어지도록 둘레를 깨움
+	void RemoveBody(const JPH::BodyID& body)
 	{
 		JPH::BodyInterface& bodyInterface = system.GetBodyInterface();
-		for (const JPH::ShapeRefC& shape : ground.shapes) {
-			JPH::BodyCreationSettings settings(shape, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, kFixed);
-			settings.mFriction = 0.7f;
-			settings.mEnhancedInternalEdgeRemoval = true; // 삼각형 경계에 걸려 튀지 않게
-			bodyInterface.CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+		JPH::AABox bounds = bodyInterface.GetTransformedShape(body).GetWorldSpaceBounds();
+		bounds.ExpandBy(JPH::Vec3::sReplicate(0.1f));
+		bodyInterface.RemoveBody(body);
+		bodyInterface.DestroyBody(body);
+		bodyInterface.ActivateBodiesInAABox(bounds, {}, {});
+	}
+
+	// 만들어 둔 충돌 면을 물리 세계에 고정된 물체로 넣음. 다시 읽은 건물이면 전의 것과 바꿈
+	void Insert(const Ground& ground)
+	{
+		for (const Ground::Piece& piece : ground.pieces) {
+			JPH::BodyID body;
+			if (piece.shape) {
+				JPH::BodyCreationSettings settings(piece.shape, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, kFixed);
+				settings.mFriction = 0.7f;
+				settings.mEnhancedInternalEdgeRemoval = true; // 삼각형 경계에 걸려 튀지 않게
+				body = system.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+			}
+			if (piece.isBuilding) {
+				BuildingGround& building = buildingTiles[piece.tile];
+				if (!building.body.IsInvalid()) RemoveBody(building.body);
+				building.body = body;
+				building.ids  = piece.ids;
+			}
+			else if (!body.IsInvalid()) readyTiles.insert(piece.tile); // 만들지 못한 땅은 없는 땅으로 둠
 		}
-		readyTiles.insert(ground.tiles.begin(), ground.tiles.end());
+	}
+
+	// 캐릭터가 땅이나 물체를 딛고 있는지. 막 뛰어오른 동안은 아님
+	static bool IsStanding(const JPH::CharacterVirtual& body)
+	{
+		return body.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
+			body.GetLinearVelocity().GetZ() - body.GetGroundVelocity().GetZ() < 0.1f;
 	}
 
 	// 캐릭터를 계산 간격 한 번만큼 움직임
@@ -468,8 +613,7 @@ struct Physics::Simulation
 		// 딛고 있는 땅
 		body.UpdateGroundVelocity(); // 움직이는 물체 위에 서 있으면 함께 움직임
 		JPH::Vec3 groundVelocity = body.GetGroundVelocity();
-		const bool isOnGround = body.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
-			body.GetLinearVelocity().GetZ() - groundVelocity.GetZ() < 0.1f;
+		const bool isOnGround = IsStanding(body);
 
 		// 속도 = 땅이나 떨어지던 속도 + 뛰어오르기 + 중력 + 걷기
 		// 가파른 비탈로는 못 올라감
@@ -518,6 +662,8 @@ void Physics::Start(World::WorldScene& scene, double longitude, double latitude,
 	simulation.globe.m_isGlobe = true;
 	simulation.origin = simulation.globe.ToWorld({ longitude, latitude, 0.0 });
 	simulation.axes   = simulation.globe.GetAxes({ longitude, latitude, 0.0 });
+	simulation.styles    = &scene.GetStyles();
+	simulation.items     = &scene.GetItems();
 	simulation.tileFile  = scene.GetTileFile();
 	simulation.worldFile = scene.GetWorldFile();
 
@@ -555,7 +701,9 @@ int32_t Physics::AddGround(double longitude, double latitude, double radius, boo
 	Simulation& simulation = *m_simulation;
 	if (simulation.loading.valid()) simulation.Insert(simulation.loading.get()); // 뒤에서 읽던 땅이 겹칠 수 있으므로 먼저 넣음
 
-	const std::vector<Simulation::Work> works = simulation.FindMissingTiles(longitude, latitude, radius, hasBuildings);
+	std::vector<Simulation::Work> works = simulation.FindChangedBuildings();
+	const std::vector<Simulation::Work> missing = simulation.FindMissingTiles(longitude, latitude, radius, hasBuildings);
+	works.insert(works.end(), missing.begin(), missing.end());
 	std::atomic<size_t> next{ 0 }; // 다음에 읽을 works의 번호
 	std::vector<std::future<Simulation::Ground>> workers;
 	for (int32_t i = 0; i < 4; i++) workers.push_back(std::async(std::launch::async, [&] { return simulation.Load(works, next); }));
@@ -574,13 +722,13 @@ int32_t Physics::AddGround(double longitude, double latitude, double radius, boo
 void Physics::ExtendGround(double longitude, double latitude, double radius)
 {
 	if (!m_simulation || m_simulation->loading.valid()) return; // 하나씩 읽음. 끝나면 다음 프레임에 그때 위치로 다시 확인
-	Simulation& simulation = *m_simulation;
-	std::vector<Simulation::Work> works = simulation.FindMissingTiles(longitude, latitude, radius, true);
-	if (works.empty()) return;
-	simulation.loading = std::async(std::launch::async, [&simulation, works = std::move(works)] {
-		std::atomic<size_t> next{ 0 };
-		return simulation.Load(works, next);
-	});
+	m_simulation->StartLoading(m_simulation->FindMissingTiles(longitude, latitude, radius, true));
+}
+
+// 넣어 둔 건물을 다음 Update부터 뒤에서 다시 읽어 바꿈
+void Physics::ReloadBuildings()
+{
+	if (m_simulation) m_simulation->isBuildingChanged = true;
 }
 
 // 이 지점이 든 타일의 땅이 들어갔는지
@@ -598,17 +746,10 @@ bool Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo
 	Simulation& simulation = *m_simulation;
 	Remove(shapeId); // 같은 물체를 다시 넣으면 새로 만듦
 
-	// 모양과 회전
-	JPH::ShapeRefC collisionShape;
-	const glm::vec3 halfSize = shape.size * 0.5f;
-	JPH::Quat turn(shape.rotation.x, shape.rotation.y, shape.rotation.z, shape.rotation.w);
-	if (shape.kind == World::ShapeKind::Sphere) collisionShape = new JPH::SphereShape(halfSize.x);
-	else if (shape.kind == World::ShapeKind::Cylinder) {
-		collisionShape = new JPH::CylinderShape(halfSize.z, halfSize.x);
-		turn = turn * JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::JPH_PI * 0.5f); // Jolt의 원기둥은 Y축으로 서 있음
-	}
-	else collisionShape = new JPH::BoxShape(ToJolt(halfSize), (std::min)(0.05f, (std::min)({ halfSize.x, halfSize.y, halfSize.z }) * 0.5f)); // 원뿔은 상자로 계산
-	turn = turn.Normalized();
+	// 모양, 회전, 위치
+	const JPH::ShapeRefC collisionShape = MakeBodyShape(shape);
+	if (!collisionShape) return false;
+	const JPH::Quat turn  = JPH::Quat(shape.rotation.x, shape.rotation.y, shape.rotation.z, shape.rotation.w).Normalized();
 	const JPH::Vec3 place = ToJolt(simulation.FromLonLat(shape.lonLat));
 
 	// 감지 영역은 움직이지 않아도 깨어 있는 Kinematic으로 만들어야 안에서 멈춘 물체를 나간 것으로 잘못 알리지 않음
@@ -643,14 +784,13 @@ bool Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo
 void Physics::Remove(int32_t shapeId)
 {
 	if (!m_simulation) return;
-	if (m_simulation->walkers.erase(shapeId)) m_simulation->contacts.Forget(shapeId);
+	if (!m_simulation->walkers.count(shapeId) && !m_simulation->bodies.count(shapeId)) return;
+	m_simulation->walkers.erase(shapeId);
+	m_simulation->contacts.Forget(shapeId);
 	auto found = m_simulation->bodies.find(shapeId);
 	if (found == m_simulation->bodies.end()) return;
-	JPH::BodyInterface& bodyInterface = m_simulation->system.GetBodyInterface();
-	bodyInterface.RemoveBody(found->second.id);
-	bodyInterface.DestroyBody(found->second.id);
+	m_simulation->RemoveBody(found->second.id);
 	m_simulation->bodies.erase(found);
-	m_simulation->contacts.Settle();
 }
 
 // 물체의 속도에 velocityChange(동, 북, 위 m/s)를 더함
@@ -686,12 +826,20 @@ void Physics::Update(double seconds, World::Objects& objects)
 	// 뒤에서 읽던 땅이 다 되었으면 넣음
 	if (simulation.loading.valid() && simulation.loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 		simulation.Insert(simulation.loading.get());
+	if (!simulation.loading.valid()) simulation.StartLoading(simulation.FindChangedBuildings());
+
+	// 화면에서 지운 물체는 계산에서도 뺌
+	std::vector<int32_t> removedIds;
+	for (const auto& [shapeId, body] : simulation.bodies)    if (!objects.HasShape(shapeId)) removedIds.push_back(shapeId);
+	for (const auto& [shapeId, walker] : simulation.walkers) if (!objects.HasShape(shapeId)) removedIds.push_back(shapeId);
+	for (int32_t shapeId : removedIds) Remove(shapeId);
 
 	// 모두 멈춰 있고 화면에도 반영했으면 쉼
 	JPH::BodyInterface& bodyInterface = simulation.system.GetBodyInterface();
 	const bool isBusy = simulation.system.GetNumActiveBodies(JPH::EBodyType::RigidBody) > 0 || !simulation.walkers.empty();
 	if (!isBusy && std::all_of(simulation.bodies.begin(), simulation.bodies.end(), [](const auto& body) { return body.second.isSettled; })) {
 		simulation.remaining = 0.0;
+		m_lastMilliseconds   = 0.0;
 		return;
 	}
 
@@ -743,7 +891,6 @@ void Physics::Update(double seconds, World::Objects& objects)
 		}
 		JPH::Vec3 place = isActive ? body.before.place + (body.now.place - body.before.place) * blendRatio : body.now.place;
 		JPH::Quat turn  = isActive ? body.before.turn.SLERP(body.now.turn, blendRatio).Normalized() : body.now.turn;
-		if (shape->kind == World::ShapeKind::Cylinder) turn = turn * JPH::Quat::sRotation(JPH::Vec3::sAxisX(), -JPH::JPH_PI * 0.5f); // 화면의 원기둥은 Z축으로 서 있음
 		shape->lonLat   = simulation.ToLonLat(ToGlm(place));
 		shape->rotation = glm::quat(turn.GetW(), turn.GetX(), turn.GetY(), turn.GetZ());
 		body.isSettled  = !isActive;
@@ -769,16 +916,22 @@ std::vector<ContactEvent> Physics::TakeContacts()
 	return events;
 }
 
-// 두 지점 사이에서 처음 막히는 곳까지의 비율 (0~1)
-double Physics::Raycast(const glm::dvec3& from, const glm::dvec3& to) const
+// 두 지점 사이에서 처음 막히는 곳
+RayHit Physics::Raycast(const glm::dvec3& from, const glm::dvec3& to, int32_t ignoredId) const
 {
-	if (!m_simulation) return 1.0;
+	RayHit hit;
+	if (!m_simulation) return hit;
 	const Simulation& simulation = *m_simulation;
 	const glm::vec3 start = simulation.FromLonLat(from);
 	const glm::vec3 end   = simulation.FromLonLat(to);
 	JPH::RRayCast ray{ JPH::RVec3(ToJolt(start)), ToJolt(end - start) };
-	JPH::RayCastResult hit;
-	return simulation.system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, NotSensor()) ? hit.mFraction : 1.0;
+	JPH::RayCastResult result;
+	if (!simulation.system.GetNarrowPhaseQuery().CastRay(ray, result, {}, {}, RayFilter(*simulation.items, ignoredId))) return hit;
+	hit.isHit   = true;
+	hit.ratio   = result.mFraction;
+	hit.shapeId = GetShapeId(simulation.system.GetBodyInterface().GetUserData(result.mBodyID));
+	hit.lonLat  = simulation.ToLonLat(start + (end - start) * result.mFraction);
+	return hit;
 }
 
 // 캡슐 모양의 걷는 캐릭터를 발 위치에 세움
@@ -823,8 +976,10 @@ bool Physics::Jump(int32_t shapeId, float speed)
 {
 	if (!m_simulation) return false;
 	auto found = m_simulation->walkers.find(shapeId);
-	if (found == m_simulation->walkers.end() || found->second.body->GetGroundState() != JPH::CharacterBase::EGroundState::OnGround) return false;
-	found->second.jumpSpeed = speed;
+	if (found == m_simulation->walkers.end()) return false;
+	Simulation::Walker& walker = found->second;
+	if (walker.jumpSpeed > 0.0f || !Simulation::IsStanding(*walker.body)) return false; // 이미 뛰기로 했거나 공중에 있음
+	walker.jumpSpeed = speed;
 	return true;
 }
 
@@ -853,6 +1008,6 @@ CharacterState Physics::GetCharacter(int32_t shapeId) const
 	const Simulation::Walker& walker = found->second;
 	state.feet       = m_simulation->ToLonLat(ToGlm(walker.before + (walker.now - walker.before) * m_simulation->GetBlendRatio()));
 	state.velocity   = ToGlm(walker.now - walker.before) / static_cast<float>(m_simulation->step); // 벽에 막힌 만큼 뺀 실제 속도
-	state.isOnGround = walker.body->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+	state.isOnGround = Simulation::IsStanding(*walker.body);
 	return state;
 }

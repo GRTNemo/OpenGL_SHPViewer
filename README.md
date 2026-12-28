@@ -65,6 +65,20 @@ static RegisterContent s_register(L"등대", L"바닷가에 등대를 세웁니�
 
 `ContentHost`가 카메라, 땅 높이, 거리와 방위, 물체·선·글자, 물리, 왼쪽 패널의 글과 단추를 제공합니다. 끝내면 물체와 카메라, 지도 설정을 시작 전으로 되돌립니다. 물리를 쓰는 본보기는 `RollingBall.cpp`입니다.
 
+걸어 다니는 게임은 `Walker` 하나로 시작할 수 있습니다. 본보기는 `WalkToGoal.cpp`입니다.
+
+```cpp
+void Start(ContentHost& host) override
+{
+	host.GetPhysics().Start(host.Scene(), kLon, kLat, PhysicsQuality::Game, true);
+	m_walker.Start(host, kLon, kLat, 180.0);                       // 그 자리에 세우고 카메라가 따라감
+}
+void Update(ContentHost& host, double seconds) override { m_walker.Update(host, seconds); }
+void OnContact(ContentHost& host, const ContactEvent& contact) override { /* 감지 영역에 들어오거나 물체에 닿았을 때 */ }
+```
+
+건물의 색을 바꾸거나 숨길 때는 `host.Styles()`를, 키보드는 `OnKey`와 `host.IsKeyDown`을 씁니다.
+
 ## 자동 검사
 
 ```

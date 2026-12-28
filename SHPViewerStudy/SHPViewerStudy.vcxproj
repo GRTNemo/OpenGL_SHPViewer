@@ -235,6 +235,7 @@
   <ItemGroup>
     <ClInclude Include="App\UI\CContentPage.h" />
     <ClInclude Include="Content\Physics.h" />
+    <ClInclude Include="Content\Walker.h" />
     <ClInclude Include="Content\Content.h" />
     <ClInclude Include="Engine\World\Objects.h" />
     <ClInclude Include="App\UI\CWorldPage.h" />
@@ -300,6 +301,8 @@
   <ItemGroup>
     <ClCompile Include="App\UI\CContentPage.cpp" />
     <ClCompile Include="Content\RollingBall.cpp" />
+    <ClCompile Include="Content\Walker.cpp" />
+    <ClCompile Include="Content\WalkToGoal.cpp" />
     <ClCompile Include="Content\WhichWay.cpp" />
     <ClCompile Include="Content\Physics.cpp" />
     <ClCompile Include="Content\ContentHost.cpp" />

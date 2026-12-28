@@ -58,6 +58,11 @@ void WorldMode::OnMouseMove(CPoint point)
 		m_scene.Redraw();
 		return;
 	}
+	if (m_control == CameraControl::Follow) { // 따라가는 물체를 가운데 두고 돌아봄. 위치는 ContentHost가 매 프레임 정함
+		camera.heading += delta.x * 0.25;
+		camera.tilt = std::clamp(camera.tilt - delta.y * 0.25, 10.0, 105.0);
+		return;
+	}
 	if (m_isLeftDown && m_hasGrab) { // 잡은 지점이 커서를 따라오게 이동
 		double x, y; ToNdc(point, x, y);
 		glm::dvec3 hit;
@@ -77,6 +82,7 @@ void WorldMode::OnWheel(double steps, CPoint point)
 	World::WorldCamera& camera = m_scene.Camera();
 	if (m_control == CameraControl::Locked) return;
 	if (m_control == CameraControl::LookAround) { camera.fovY = std::clamp(camera.fovY * std::pow(0.9, steps), 12.0, 60.0); m_scene.Redraw(); return; } // 망원경처럼 당겨 봄
+	if (m_control == CameraControl::Follow) { followDistance = std::clamp(followDistance * std::pow(0.85, steps), 2.0, 60.0); return; }
 	glm::dvec3 target;
 	if (!SurfaceUnder(point, target)) return;
 	double factor = std::pow(0.82, steps), distance = glm::length(target - camera.eye);
@@ -94,6 +100,7 @@ void WorldMode::UpdateKeys(const KeyState& keys, double seconds)
 	double right = axis(keys.keyD || keys.keyL, keys.keyA || keys.keyJ), forward = axis(keys.keyW || keys.keyI, keys.keyS || keys.keyK), up = axis(keys.keyF || keys.keyO, keys.keyR || keys.keyU);
 	double turn = axis(keys.keyE || keys.keyRight || keys.numPad6 || keys.numPad9, keys.keyQ || keys.keyLeft || keys.numPad4 || keys.numPad7), pitch = axis(keys.keyUp || keys.numPad8, keys.keyDown || keys.numPad5);
 	if (m_control == CameraControl::Locked) return;
+	if (m_control == CameraControl::Follow) { camera.heading += (axis(keys.keyE, keys.keyQ)) * 120.0 * seconds; return; } // 나머지 키는 콘텐츠가 씀
 	if (m_control == CameraControl::LookAround) right = forward = up = 0.0;
 	if (right == 0.0 && forward == 0.0 && up == 0.0 && turn == 0.0 && pitch == 0.0) return;
 	double speed = (std::max)(camera.height - m_scene.GroundHeight(camera.lon, camera.lat), 15.0) * 1.2 * seconds; // 높이 있을수록 빠르게

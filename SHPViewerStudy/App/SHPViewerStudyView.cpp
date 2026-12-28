@@ -516,6 +516,7 @@ BOOL CSHPViewerStudyView::PreTranslateMessage(MSG* message)
 // 키보트 키 누르기
 void CSHPViewerStudyView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
+	if (m_isWorldMode) m_content.OnKey(static_cast<int32_t>(nChar), true);
 	switch (nChar)
 	{
 	case VK_ESCAPE: // 재기를 끝냄, 객체 생성 취소
@@ -678,6 +679,7 @@ void CSHPViewerStudyView::InputKey(float deltaTime)
 // 키보드 키 떼기
 void CSHPViewerStudyView::OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
+	m_content.OnKey(static_cast<int32_t>(nChar), false);
 	switch (nChar)
 	{
 	case 'W': m_keyState.keyW = false; break; // 로컬 이동
@@ -720,6 +722,7 @@ void CSHPViewerStudyView::OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags)
 void CSHPViewerStudyView::OnKillFocus(CWnd* pNewWnd)
 {
 	m_keyState = KeyState();
+	m_content.ReleaseKeys();
 	CView::OnKillFocus(pNewWnd);
 }
 
@@ -917,6 +920,8 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
 			if (values[0] == "rebuild")   { StartRebuild(); if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); } }
 			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
+			if (values[0] == "key" && values.size() >= 3) m_content.OnKey(values[1].size() > 1 ? std::stoi(values[1]) : values[1][0], values[2] == "1"); // 키 하나(글자 또는 가상 키 번호)를 누르거나 뗌
+			if (values[0] == "walk" && values.size() >= 3) World::Log(m_content.TestWalk(std::stod(values[1]), std::stod(values[2]), values.size() > 3 ? std::stod(values[3]) : 60.0));
 			if (values[0] == "click" && values.size() >= 3) m_content.OnClick(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "run")       for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0); // 콘텐츠 시간을 몇 초 진행
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1

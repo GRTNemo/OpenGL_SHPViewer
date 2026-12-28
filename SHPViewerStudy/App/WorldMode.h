@@ -27,6 +27,7 @@ public:
 	void UpdateKeys(const KeyState& keys, double seconds);
 	const std::wstring& ShpFolder() const { return m_attributes.Folder(); }
 	void SetControl(CameraControl control); // 콘텐츠가 카메라 조작을 제한
+	double followDistance = 8.0;            // 물체를 따라다닐 때 떨어진 거리 (m). 휠로 바뀜
 
 	std::function<void(const World::PickResult&)> onClick; // 끌지 않고 눌렀다 뗐을 때
 	std::string TestControl(const std::string& kind, double x0, double y0, double x1, double y1); // 검사 모드: 마우스 조작을 흉내 내고 커서 아래 지점이 얼마나 벗어났는지 잰다 (화면 위치 0~1)

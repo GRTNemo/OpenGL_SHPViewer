@@ -16,7 +16,7 @@ World::WorldSettings& ContentHost::Settings() { return m_world.Scene().Settings(
 World::Objects&       ContentHost::Items()    { return m_world.Scene().Items(); }
 World::BuildingStyles& ContentHost::Styles() { return m_world.Scene().Styles(); }
 float ContentHost::GroundHeight(double lon, double lat) { return std::abs(lat) > 85.05 ? Scene().GroundHeight(lon, lat) : Scene().Heights().Height(lon, lat); }
-void ContentHost::SetControl(CameraControl control) { m_world.SetControl(control); }
+void ContentHost::SetControl(CameraControl control) { m_following.shapeId = 0; m_world.SetControl(control == CameraControl::Follow ? CameraControl::Free : control); }
 void ContentHost::SetMessage(const std::wstring& text) { if (onMessage) onMessage(text); }
 void ContentHost::SetButtons(const std::vector<std::wstring>& names) { if (onButtons) onButtons(names); }
 
@@ -61,7 +61,7 @@ void ContentHost::Stop()
 	m_callDepth++; m_content->Stop(*this); m_callDepth--;
 	m_isStopRequested = false;
 	m_content.reset();
-	m_flight = Flight();
+	m_flight = Flight(); m_following = {};
 	m_physics.Stop();
 	Items().Clear();
 	m_world.SetControl(CameraControl::Free);
@@ -91,7 +91,57 @@ void ContentHost::Update(double seconds)
 	}
 	if (!m_content) return;
 	m_physics.Update(seconds, Items());
+	for (const ContactEvent& contact : m_physics.TakeContacts()) { Call([&] { m_content->OnContact(*this, contact); }); if (!m_content) return; }
 	Call([&] { m_content->Update(*this, seconds); });
+	if (m_content && m_following.shapeId) UpdateFollow(seconds);
+}
+
+void ContentHost::OnKey(int32_t key, bool isDown)
+{
+	if (key < 0 || key >= 256 || m_keys[key] == isDown) return; // 누르고 있을 때 되풀이되는 입력은 버림
+	m_keys[key] = isDown;
+	if (m_content) Call([&] { m_content->OnKey(*this, key, isDown); });
+}
+
+void ContentHost::ReleaseKeys() { for (int32_t key = 0; key < 256; key++) OnKey(key, false); }
+
+glm::dvec2 ContentHost::MoveInput() const
+{
+	auto axis = [this](int32_t plus, int32_t plusArrow, int32_t minus, int32_t minusArrow) { return (IsKeyDown(plus) || IsKeyDown(plusArrow) ? 1.0 : 0.0) - (IsKeyDown(minus) || IsKeyDown(minusArrow) ? 1.0 : 0.0); };
+	glm::dvec2 input(axis('D', VK_RIGHT, 'A', VK_LEFT), axis('W', VK_UP, 'S', VK_DOWN));
+	return input.x != 0.0 && input.y != 0.0 ? glm::normalize(input) : input;
+}
+
+void ContentHost::Follow(int32_t shapeId, double lookHeight, double distance, double heading, double tilt)
+{
+	m_flight.isActive = false;
+	m_world.SetControl(CameraControl::Follow);
+	m_world.followDistance = distance;
+	Scene().Camera().heading = heading; Scene().Camera().tilt = tilt;
+	m_following = {}; m_following.shapeId = shapeId; m_following.lookHeight = lookHeight;
+	UpdateFollow(0.0);
+}
+
+void ContentHost::UpdateFollow(double seconds)
+{
+	const World::Shape* shape = Items().GetShape(m_following.shapeId);
+	if (!shape) { m_following.shapeId = 0; return; }
+	const World::WorldCamera& camera = Scene().Camera();
+	// 계단이나 턱을 오를 때 화면이 튀지 않게 높이만 조금 늦게 따라감
+	double& height = m_following.baseHeight;
+	const double wanted = shape->lonLat.z + m_following.lookHeight;
+	height = m_following.isFirst || std::abs(wanted - height) > 5.0 ? wanted : height + (wanted - height) * (1.0 - std::exp(-seconds * 14.0));
+	const glm::dvec3 target(shape->lonLat.x, shape->lonLat.y, height);
+	const double tilt = camera.tilt * Geo::kDegToRad, heading = camera.heading * Geo::kDegToRad;
+	const glm::dvec3 back(-std::sin(heading) * std::sin(tilt), -std::cos(heading) * std::sin(tilt), std::cos(tilt));
+	// 벽이나 땅에 가리면 바로 당기고, 트이면 천천히 물러남. 벽에 붙으면 벽 안쪽이 보이므로 0.3m 앞에서 멈춤
+	const double distance = m_world.followDistance, open = m_physics.Raycast(target, Offset(target, back * (distance + 0.3)));
+	const double clear = (std::max)(open * (distance + 0.3) - 0.3, 0.3);
+	double& seen = m_following.seenDistance;
+	seen = m_following.isFirst || clear < seen ? clear : seen + (clear - seen) * (1.0 - std::exp(-seconds * 5.0));
+	m_following.isFirst = false;
+	const glm::dvec3 eye = Offset(target, back * seen);
+	Apply({ eye.x, eye.y, eye.z, camera.heading, camera.tilt });
 }
 
 void ContentHost::Apply(const Pose& pose)
@@ -145,6 +195,12 @@ static glm::dvec3 LocalDirection(const glm::dvec2& from, const glm::dvec2& to)
 	return glm::transpose(globe.Axes({ from, 0.0 })) * (globe.ToWorld({ to, 0.0 }) - globe.ToWorld({ from, 0.0 }));
 }
 
+glm::dvec3 ContentHost::Offset(const glm::dvec3& from, const glm::dvec3& eastNorthUp)
+{
+	World::WorldFrame globe; globe.isGlobe = true;
+	return globe.ToLonLat(globe.ToWorld(from) + globe.Axes(from) * eastNorthUp);
+}
+
 double ContentHost::Azimuth(const glm::dvec2& from, const glm::dvec2& to)
 {
 	glm::dvec3 d = LocalDirection(from, to);
@@ -180,4 +236,27 @@ std::vector<glm::dvec3> ContentHost::Path(const glm::dvec2& from, double azimuth
 	std::vector<glm::dvec3> points{ { from, height } };
 	for (int32_t i = 1; i <= count; i++) points.push_back({ MoveTo(from, azimuth, distance * i / count), height });
 	return points;
+}
+
+std::string ContentHost::TestWalk(double lon, double lat, double limit)
+{
+	const World::Shape* shape = m_following.shapeId ? Items().GetShape(m_following.shapeId) : nullptr;
+	if (!shape) return "walk: 따라가는 물체가 없음";
+	const glm::dvec3 start = shape->lonLat;
+	double seconds = 0.0, slowest = 0.0;
+	OnKey('W', true);
+	while (seconds < limit && m_following.shapeId) {
+		shape = Items().GetShape(m_following.shapeId);
+		if (!shape || Distance(glm::dvec2(shape->lonLat), { lon, lat }) < 0.5) break;
+		Scene().Camera().heading = Azimuth(glm::dvec2(shape->lonLat), { lon, lat });
+		Update(1.0 / 60.0);
+		slowest = (std::max)(slowest, m_physics.lastMilliseconds);
+		seconds += 1.0 / 60.0;
+	}
+	OnKey('W', false);
+	shape = m_following.shapeId ? Items().GetShape(m_following.shapeId) : nullptr;
+	if (!shape) return "walk: 끝남";
+	char text[256];
+	snprintf(text, sizeof(text), "walk: %.2f초 동안 %.2f m, 남은 거리 %.2f m, 머리 높이 %.2f -> %.2f m, 물리 최대 %.2f ms", seconds, Distance(glm::dvec2(start), glm::dvec2(shape->lonLat)), Distance(glm::dvec2(shape->lonLat), { lon, lat }), start.z, shape->lonLat.z, slowest);
+	return text;
 }

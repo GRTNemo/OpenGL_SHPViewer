@@ -10,12 +10,27 @@ std::vector<ContentInfo>& GetContentList()
 }
 
 // 이름 순서에 맞는 자리에 콘텐츠를 넣음
-RegisterContent::RegisterContent(const wchar_t* name, const wchar_t* description, std::function<std::unique_ptr<Content>()> make)
+RegisterContent::RegisterContent(const char* id, const wchar_t* name, const wchar_t* description, std::function<std::unique_ptr<Content>()> make,
+	std::vector<ContentOption> options)
 {
 	std::vector<ContentInfo>& list = GetContentList();
-	ContentInfo info{ name, description, std::move(make) };
+	ContentInfo info{ id, name, description, std::move(make), std::move(options) };
 	list.insert(std::upper_bound(list.begin(), list.end(), info,
 		[](const ContentInfo& left, const ContentInfo& right) { return left.name < right.name; }), std::move(info));
+}
+
+int32_t FindContent(const std::string& id)
+{
+	const std::vector<ContentInfo>& list = GetContentList();
+	for (size_t i = 0; i < list.size(); i++) if (list[i].id == id) return static_cast<int32_t>(i);
+	return -1;
+}
+
+int32_t ContentHost::GetOption(const std::string& id) const
+{
+	for (const ContentOption& option : m_options) if (option.id == id) return option.choice;
+	World::Log("content: 없는 설정: " + id);
+	return 0;
 }
 
 World::WorldScene&     ContentHost::GetScene()    { return m_world.GetScene(); }
@@ -75,7 +90,7 @@ static std::wstring Try(const std::function<void()>& work)
 }
 
 // 지금 설정과 카메라를 기억해 두고 콘텐츠를 시작
-bool ContentHost::Run(size_t index)
+bool ContentHost::Run(size_t index, const std::vector<int32_t>& choices)
 {
 	if (m_callDepth > 0) return false; // 콘텐츠 안에서 다른 콘텐츠를 시작할 수 없음
 	Stop();
@@ -85,6 +100,11 @@ bool ContentHost::Run(size_t index)
 	std::unique_ptr<Content> content;
 	std::wstring error = Try([&] { content = GetContentList()[index].make(); });
 	if (!error.empty()) { SetMessage(L"콘텐츠를 시작하지 못했습니다.\n" + error); return false; }
+
+	// 고른 설정
+	m_options = GetContentList()[index].options;
+	for (size_t i = 0; i < (std::min)(choices.size(), m_options.size()); i++)
+		if (choices[i] >= 0 && choices[i] < static_cast<int32_t>(m_options[i].choices.size())) m_options[i].choice = choices[i];
 
 	// 끝날 때 되돌릴 것을 저장
 	const World::WorldCamera& camera = GetScene().GetCamera();

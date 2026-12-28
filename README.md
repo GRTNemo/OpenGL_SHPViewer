@@ -60,10 +60,48 @@ class Lighthouse : public Content
 		host.SetMessage(L"등대를 세웠습니다.");
 	}
 };
-static RegisterContent s_register(L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); });
+static RegisterContent s_register("lighthouse", L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); });
 ```
 
 `ContentHost`가 카메라, 땅 높이, 거리와 방위, 물체·선·글자, 물리, 왼쪽 패널의 글과 단추를 제공합니다. 끝내면 물체와 카메라, 지도 설정을 시작 전으로 되돌립니다. 물리를 쓰는 본보기는 `RollingBall.cpp`입니다.
+
+첫 번째 값 `"lighthouse"`는 바뀌지 않는 이름입니다. 시작하기 전에 고를 설정은 마지막에 적고 `host.GetOption`으로 읽습니다. 고른 번호를 돌려줍니다.
+
+```cpp
+static RegisterContent s_register("lighthouse", L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); },
+	{ { "size", L"크기", { L"작게", L"크게" } } });          // host.GetOption("size")가 0 또는 1
+```
+
+### 레이어와 지구 표현 켜고 끄기
+
+`host.GetSettings()`로 바꾸며, 콘텐츠를 끝내면 시작 전으로 돌아갑니다.
+
+```cpp
+World::WorldSettings& settings = host.GetSettings();
+settings.layers.Choose("vworld.satellite");       // 배경 지도를 위성 사진으로
+settings.layers.Show("korea.building", false);    // 건물 숨기기
+settings.layers.ShowOnlyImages({ "world.photo", "vworld.satellite" }); // 지도 그림은 이것만. 사용자가 켜 둔 다른 그림은 끔
+settings.layers.SetOpacity("vworld.satellite", 0.5f);
+settings.ShowEarth(false);                        // 실제 지구처럼 보이게 하는 것을 모두 끄고
+settings.isShowShadow = true;                     // 그림자만 켬
+```
+
+| 레이어 이름 | 내용 |
+|---|---|
+| `world.photo` | 전 세계 사진 |
+| `vworld.base`, `vworld.white`, `vworld.midnight`, `vworld.satellite` | 배경 지도. `Choose`로 하나만 고름 |
+| `vworld.hybrid` | 지명과 도로 (비치는 그림) |
+| `korea.building` | 건물 |
+
+| 지구 표현 | 끄면 |
+|---|---|
+| `isShowRelief` | 땅이 평평해짐. 걷기, 물리, 높이와 일조 계산도 같은 땅을 씀. 물리를 시작하기 전에 바꿔야 함 |
+| `isShowWave` | 바다에 물결과 반사가 없음 |
+| `isShowSky` | 하늘 대신 `background` 색. 바다에 비친 해도 없어짐 |
+| `isShowDayNight` | 시각과 상관없이 늘 낮 |
+| `isShowShadow`, `isShowAmbient`, `isShowFog` | 그림자, 구석 그늘, 안개가 없음 |
+
+새 지도 그림은 코드에서 `World::ImageSource`를 채워 `layers.AddImage`로, 코드를 고치지 않고는 `config.ini`의 `ImageLayer1`로 더합니다.
 
 걸어 다니는 게임은 `Walker` 하나로 시작할 수 있습니다. 본보기는 `WalkToGoal.cpp`입니다.
 

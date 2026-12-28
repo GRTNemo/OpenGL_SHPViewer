@@ -26,6 +26,7 @@ namespace World
 		void Set(const char* name, const glm::vec4& value)  { glUniform4f(GetLocation(name), value.x, value.y, value.z, value.w); }
 		void Set(const char* name, const glm::mat4& value)  { glUniformMatrix4fv(GetLocation(name), 1, GL_FALSE, &value[0][0]); }
 		void Set(const char* name, const glm::vec3* values, int count) { glUniform3fv(GetLocation(name), count, &values[0].x); }
+		void Set(const char* name, const glm::vec4* values, int count) { glUniform4fv(GetLocation(name), count, &values[0].x); }
 		bool IsValid() const { return m_id != 0; }
 	private:
 		GLuint m_id = 0; // OpenGL 프로그램 번호. 0이면 아직 만들지 않음

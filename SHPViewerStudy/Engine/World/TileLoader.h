@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 #include "World/BuildingStyles.h"
+#include "World/MapLayers.h"
 #include "World/TileFormat.h"
 #include "World/WorldFrame.h"
 
@@ -138,11 +139,14 @@ namespace World
 	};
 
 	// 스레드마다 하나씩 만들어 쓰는 읽기 함수. 지형과 건물은 타일이 없으면 nullptr
-	std::function<std::unique_ptr<TerrainData>(const TileKey&)>  MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath);
-	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path);
+	// isFlat: 땅의 높낮이를 없앰. 땅은 모두 kFlatHeight, 바다는 0m가 되고 건물도 그 위에 놓임
+	std::function<std::unique_ptr<TerrainData>(const TileKey&)>  MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath, bool isFlat);
+	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path, bool isFlat);
+	constexpr float kFlatHeight = 0.2f;              // 높낮이를 껐을 때 땅의 높이 (m). 0m인 바다와 구분되면서 걸어서 넘을 수 있는 턱
+	inline float FlattenHeight(float height) { return std::abs(height) < 0.12f ? 0.0f : kFlatHeight; } // 0.12m는 terrain.frag에서 바다로 보는 높이
+	void FlattenBuildings(BuildingTile& tile);       // 건물의 바닥을 kFlatHeight로 옮김
 	using FactsReader = std::function<std::vector<BuildingFacts>(const std::vector<BuildingRecord>&)>; // 건물들의 속성을 원본에서 읽음. 여러 스레드가 함께 부름
 	std::function<std::unique_ptr<std::vector<BuildingFacts>>(const TileKey&)> MakeFactsLoader(const std::string& utf8Path, FactsReader readFacts);
-	enum class MapStyle { Base, Satellite, World }; // TileKey.layer에 넣는 그림 종류. World는 world.tiles의 Blue Marble
 
 	// 받는 중인 요청들. 프로그램을 끝낼 때 응답을 기다리지 않고 끊는다
 	class Downloads
@@ -162,25 +166,25 @@ namespace World
 			return m_requests.erase(request) > 0;
 		}
 		void Cancel(); // 받는 중인 요청을 모두 끊고 더 받지 않음
-		// 서버가 그림 대신 보낸 이유 (인증키가 틀렸거나 하루에 받을 수 있는 양을 넘김). 그림을 받으면 지움
-		void SetError(const std::wstring& text);
-		std::wstring GetError()
+		// 서버가 그림 대신 보낸 이유 (인증키가 틀렸거나 하루에 받을 수 있는 양을 넘김). 그림을 받으면 지움. source: 지도 그림을 주는 곳의 번호
+		void SetError(int32_t source, const std::wstring& text);
+		std::wstring GetError(int32_t source)
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
-			return m_error;
+			auto found = m_errors.find(source);
+			return found != m_errors.end() ? found->second : L"";
 		}
 	private:
 		std::mutex m_mutex;
-		std::wstring m_error;                 // 서버가 거절한 이유. 없으면 빈 글
+		std::unordered_map<int32_t, std::wstring> m_errors; // 지도 그림을 주는 곳마다 거절한 이유. 없으면 빈 글
 		std::unordered_set<void*> m_requests; // 받는 중인 요청
 		bool m_isStopped = false;             // Cancel을 부르면 true
 	};
-	// 지도 그림 읽는 함수. 받지 못했으면 nullptr, 서버에 없는 그림이면 크기가 0
+	// 지도 그림 읽는 함수. TileKey.layer는 지도 그림을 주는 곳의 번호. 받지 못했으면 nullptr, 서버에 없는 그림이면 크기가 0
 	std::function<std::unique_ptr<ImageData>(const TileKey&)>    MakeImageLoader(const std::wstring& apiKey, const std::string& utf8WorldPath,
 		std::shared_ptr<Downloads> downloads);
 	// 건물 자료가 있는 범위. 우리나라만 있음
 	inline bool IsBuildingArea(const glm::dvec2& lonLat) { return lonLat.x > 124.0 && lonLat.x < 132.5 && lonLat.y > 32.5 && lonLat.y < 39.0; }
-	bool IsVWorldArea(const TileKey& key);      // 브이월드가 그림을 주는 범위
 	bool HasTiles(const std::string& utf8Path); // 타일 파일로 쓸 수 있는지
 	bool ReadBlob(const std::string& utf8Path, TileLayer layer, const TileKey& key, std::vector<uint8_t>& bytes); // 타일 하나의 압축된 데이터 그대로. 없으면 false
 	std::unique_ptr<ImageData> DecodeImage(const std::vector<uint8_t>& bytes); // JPEG·PNG 풀기. 실패하면 nullptr
@@ -191,7 +195,7 @@ namespace World
 	class HeightReader
 	{
 	public:
-		void Initialize(const std::string& utf8Path, const std::string& utf8WorldPath);
+		void Initialize(const std::string& utf8Path, const std::string& utf8WorldPath, bool isFlat);
 		float GetHeight(double longitude, double latitude); // 해발(m). 바다와 자료 없는 곳은 0
 	private:
 		std::function<std::unique_ptr<TerrainData>(const TileKey&)> m_load; // 파일에서 읽는 함수

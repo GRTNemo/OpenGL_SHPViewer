@@ -13,4 +13,5 @@ layout(std140) uniform Frame {
 	vec4 u_zenithColor;           // 머리 위 하늘색, w: 카메라 높이(m)
 	vec4 u_up;                    // 카메라 자리에서 위쪽 방향
 	vec4 u_earthCenter;           // 지구일 때 지구 중심, w: 반지름 (평면이면 0)
+	vec4 u_look;                  // 켠 것은 1: x 물결, y 하늘, z 낮과 밤
 };

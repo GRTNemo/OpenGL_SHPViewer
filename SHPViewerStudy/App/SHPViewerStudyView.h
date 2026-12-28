@@ -135,7 +135,10 @@ public:
 	void StartRebuild();                                // 화면 가운데 부근의 건물 타일을 원본 SHP에서 다시 만듦
 	void CheckRebuild();                                // 변환 프로그램이 끝났으면 결과를 지도에 반영
 	HANDLE m_converter = nullptr;                       // 실행 중인 변환 프로그램
-	void StartContent(int32_t index);                   // 콘텐츠 시작, 음수면 끝내기
+	void StartContent(int32_t index, const std::vector<int32_t>& choices = {}); // 콘텐츠 시작, 음수면 끝내기. choices: 설정마다 고른 번호
+	std::string GetLayerId(int32_t index);              // 화면 목록에서 위에서부터 센 레이어의 이름
+	void ShowEarth(int32_t index, bool isShown);        // 지구 표현을 켜고 끔. -1이면 모두
+	void AddConfigLayers();                             // config.ini에 적은 지도 그림을 레이어로 더함
 	void ShowPickedInfo(const World::PickResult& pick); // 클릭한 곳의 건물 정보 표시
 	void ShowResult(const CString& text);               // 오른쪽 패널에 글 표시, 빈 글이면 패널을 닫음
 	void SaveWindow(const std::string& name);           // 검사 모드: 창 전체를 그림으로 저장

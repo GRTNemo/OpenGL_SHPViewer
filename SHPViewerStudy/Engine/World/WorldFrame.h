@@ -10,7 +10,7 @@ namespace World
 	struct TileKey
 	{
 		int32_t z = 0, x = 0, y = 0; // 줌과 WMTS 번호
-		int32_t layer = 0;           // 그림 타일에서 지도 종류를 구분 (MapStyle)
+		int32_t layer = 0;           // 그림 타일이면 지도 그림을 주는 곳의 번호 (AddImageSource). 0~31
 		bool operator==(const TileKey& other) const { return z == other.z && x == other.x && y == other.y && layer == other.layer; }
 		TileKey GetParent() const { return { z - 1, x >> 1, y >> 1, layer }; }
 		TileKey GetChild(int32_t childIndex) const { return { z + 1, x * 2 + (childIndex & 1), y * 2 + (childIndex >> 1), layer }; } // 0 북서, 1 북동, 2 남서, 3 남동

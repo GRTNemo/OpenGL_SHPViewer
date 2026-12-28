@@ -320,6 +320,7 @@ struct Physics::Simulation
 
 	std::string tileFile;            // 우리나라 타일 파일
 	std::string worldFile;           // 전 세계 타일 파일. 없으면 빈 글
+	bool isFlat = false;             // 땅의 높낮이를 없앤 채로 계산할지
 	std::set<int64_t> groundTiles;   // 이미 넣은 땅 타일 (읽는 중인 것도 들어 있음)
 
 	// 타일 하나의 건물들
@@ -527,8 +528,8 @@ struct Physics::Simulation
 	Ground Load(const std::vector<Work>& works, std::atomic<size_t>& next) const
 	{
 		Ground result;
-		auto loadTerrain  = World::MakeTerrainLoader(tileFile, worldFile);
-		auto loadBuilding = World::MakeBuildingLoader(tileFile);
+		auto loadTerrain  = World::MakeTerrainLoader(tileFile, worldFile, isFlat);
+		auto loadBuilding = World::MakeBuildingLoader(tileFile, isFlat);
 		for (size_t i = next++; i < works.size(); i = next++) {
 			const World::TileKey key = works[i].key;
 
@@ -666,6 +667,7 @@ void Physics::Start(World::WorldScene& scene, double longitude, double latitude,
 	simulation.items     = &scene.GetItems();
 	simulation.tileFile  = scene.GetTileFile();
 	simulation.worldFile = scene.GetWorldFile();
+	simulation.isFlat    = !scene.GetSettings().isShowRelief;
 
 	// Jolt 설정. 물체 8192개, 동시에 가까운 쌍 16384개, 접촉 8192개까지
 	simulation.system.Init(8192, 0, 16384, 8192, simulation.layers, simulation.layerToBroad, simulation.layerPair);

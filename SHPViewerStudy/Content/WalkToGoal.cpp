@@ -121,7 +121,9 @@ public:
 	void Start(ContentHost& host) override
 	{
 		host.SetArea(kLongitude - 0.05, kLatitude - 0.05, kLongitude + 0.05, kLatitude + 0.05);
+		host.GetSettings().isShowRelief = host.GetOption("ground") == 0; // 물리를 시작하기 전에 정함
 		host.SetButtons({ L"처음부터", L"다른 목표" });
+		m_goal = host.GetOption("goal");
 		Begin(host);
 	}
 
@@ -168,5 +170,6 @@ public:
 	}
 };
 
-static RegisterContent s_register(L"걸어서 찾아가기", L"해운대역 앞에서 목표까지 걸어갑니다. W A S D로 걷고 Shift로 달립니다.",
-	[] { return std::make_unique<WalkToGoal>(); });
+static RegisterContent s_register("walk-to-goal", L"걸어서 찾아가기", L"해운대역 앞에서 목표까지 걸어갑니다. W A S D로 걷고 Shift로 달립니다.",
+	[] { return std::make_unique<WalkToGoal>(); },
+	{ { "goal", L"목표", { L"해운대해수욕장", L"동백섬 들머리" } }, { "ground", L"땅", { L"실제 높낮이", L"평평하게" } } });

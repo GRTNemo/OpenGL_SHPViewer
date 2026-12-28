@@ -1,5 +1,6 @@
 ﻿#include <pch.h>
 #include "CWorldPage.h"
+#include <algorithm>
 
 #pragma region 범례
 
@@ -73,7 +74,9 @@ void CLegend::OnLButtonDown(UINT flags, CPoint point)
 
 BEGIN_MESSAGE_MAP(CWorldPage, CWnd)
     ON_WM_HSCROLL()
-    ON_CONTROL_RANGE(BN_CLICKED, CWorldPage::Satellite, CWorldPage::ShowHidden, &CWorldPage::OnButton)
+    ON_CONTROL_RANGE(BN_CLICKED, CWorldPage::Globe, CWorldPage::SecondAction, &CWorldPage::OnButton)
+    ON_CLBN_CHKCHANGE(CWorldPage::List, &CWorldPage::OnListCheck)
+    ON_LBN_SELCHANGE(CWorldPage::List, &CWorldPage::OnListSelect)
     ON_CBN_SELCHANGE(CWorldPage::Field, &CWorldPage::OnField)
 END_MESSAGE_MAP()
 
@@ -89,12 +92,12 @@ void CWorldPage::CreateTabControls()
 {
     // 단추 (Control 순서)
     const LPCTSTR names[kButtonCount] = {
-        _T("위성 사진"), _T("지도"), _T("건물"), _T("그림자"), _T("지구로 보기"), _T("부근 건물 갱신"),
-        _T("거리 재기"), _T("일조 시간"), _T("고른 건물 숨기기"), _T("숨긴 건물 보이기")
+        _T("지구로 보기"), _T("부근 건물 갱신"), _T("거리 재기"), _T("일조 시간"), _T("고른 건물 숨기기"), _T("숨긴 건물 보이기"),
+        _T("레이어"), _T("지구 표현"), _T("건물 색"), _T("위로"), _T("아래로")
     };
     for (int32_t i = 0; i < kButtonCount; i++)
-        m_buttons[i].Create(names[i], WS_CHILD | WS_VISIBLE | BS_MULTILINE | (IsToggle(Satellite + i) ? BS_AUTOCHECKBOX | BS_PUSHLIKE : BS_PUSHBUTTON),
-            CRect(0, 0, 10, 10), this, Satellite + i);
+        m_buttons[i].Create(names[i], WS_CHILD | WS_VISIBLE | BS_MULTILINE | (IsToggle(Globe + i) ? BS_AUTOCHECKBOX | BS_PUSHLIKE : BS_PUSHBUTTON),
+            CRect(0, 0, 10, 10), this, Globe + i);
 
     // 날짜와 시각
     m_staticHour.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, CRect(0, 0, 10, 10), this, HourText);
@@ -117,14 +120,22 @@ void CWorldPage::CreateTabControls()
     m_legend.Create(this, Legend);
     m_legend.m_onToggle = [this](int32_t index, bool isShown) { if (m_callback.onChange) m_callback.onChange(Legend, index * 2 + (isShown ? 1 : 0)); };
 
+    // 켜고 끄는 목록과 불투명한 정도
+    m_list.Create(WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT,
+        CRect(0, 0, 10, 10), this, List);
+    m_staticOpacity.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, CRect(0, 0, 10, 10), this, OpacityText);
+    m_sliderOpacity.Create(WS_CHILD | WS_VISIBLE | TBS_NOTICKS, CRect(0, 0, 10, 10), this, Opacity);
+    m_sliderOpacity.SetRange(0, 100);
+
     m_staticInfo.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(0, 0, 10, 10), this, Info);
     UpdateTimeText();
+    SelectSection(LayerSection);
 }
 
 // 건물 갱신 단추를 진행 중 표시로 바꾸거나 되돌림
 void CWorldPage::SetRebuilding(bool isRunning)
 {
-    CButton& button = m_buttons[Rebuild - Satellite];
+    CButton& button = m_buttons[Rebuild - Globe];
     button.EnableWindow(!isRunning);
     button.SetWindowText(isRunning ? _T("갱신 중...") : _T("부근 건물 갱신"));
 }
@@ -145,12 +156,12 @@ void CWorldPage::Resize(UISize& uiSize)
     auto placeButtons = [&](int32_t first, int32_t last) {
         for (int32_t i = first; i <= last; i++) {
             const bool isLeft = (i - first) % 2 == 0;
-            m_buttons[i - Satellite].MoveWindow(isLeft ? 0 : width - halfWidth, y, halfWidth, height);
+            m_buttons[i - Globe].MoveWindow(isLeft ? 0 : width - halfWidth, y, halfWidth, height);
             if (!isLeft || i == last) y += heightGap;
         }
         y += uiSize.marginY / 2;
     };
-    placeButtons(Satellite, Rebuild);
+    placeButtons(Globe, Rebuild);
 
     // 날짜와 시각
     m_staticDate.MoveWindow(0, y, textWidth, rowHeight * 3 / 2);
@@ -171,8 +182,23 @@ void CWorldPage::Resize(UISize& uiSize)
         createFont(m_fontButton, (std::max)(11, uiSize.fontSize * 3 / 4));
         createFont(m_fontSmall, smallFontSize);
         for (CButton& button : m_buttons) button.SetFont(&m_fontButton);
-        for (CWnd* control : std::initializer_list<CWnd*>{ &m_staticHour, &m_staticDate, &m_comboField, &m_staticInfo }) control->SetFont(&m_fontSmall);
+        for (CWnd* control : std::initializer_list<CWnd*>{ &m_staticHour, &m_staticDate, &m_comboField, &m_staticInfo, &m_list, &m_staticOpacity }) control->SetFont(&m_fontSmall);
     }
+
+    // 묶음을 고르는 단추 세 개
+    for (int32_t i = 0; i < 3; i++) m_buttons[LayerSection + i - Globe].MoveWindow(width * i / 3, y, width * (i + 1) / 3 - width * i / 3, height);
+    y += heightGap;
+    const int32_t sectionTop = y; // 세 묶음이 같은 자리를 씀
+
+    // 레이어와 지구 표현
+    m_list.SetItemHeight(0, rowHeight);
+    m_list.MoveWindow(0, y, width, rowHeight * 9);
+    y += rowHeight * 9 + uiSize.marginY;
+    placeButtons(FirstAction, SecondAction);
+    m_staticOpacity.MoveWindow(0, y, textWidth, rowHeight * 3 / 2);
+    m_sliderOpacity.MoveWindow(textWidth, y, width - textWidth, rowHeight * 3 / 2);
+    const int32_t listBottom = y + rowHeight * 3 / 2 + uiSize.marginY;
+    y = sectionTop;
 
     // 건물 색칠과 범례
     m_comboField.MoveWindow(0, y, width, rowHeight * 12);
@@ -181,7 +207,7 @@ void CWorldPage::Resize(UISize& uiSize)
     y += comboRect.Height() + uiSize.marginY;
     m_legend.SetLayout(&m_fontSmall, rowHeight);
     m_legend.MoveWindow(0, y, width, rowHeight * 8);
-    y += rowHeight * 8 + uiSize.marginY;
+    y = (std::max)(y + rowHeight * 8 + uiSize.marginY, listBottom);
 
     // 남은 자리는 안내문
     m_staticInfo.MoveWindow(0, y, width, (std::max)(10, uiSize.clientHeight - y - uiSize.buttonHeight * 3 / 2));
@@ -190,7 +216,7 @@ void CWorldPage::Resize(UISize& uiSize)
 // 화면 상태를 단추와 슬라이더에 반영
 void CWorldPage::SetValue(Control id, int32_t value)
 {
-    if (id >= Satellite && id <= ShowHidden && IsToggle(id)) m_buttons[id - Satellite].SetCheck(value ? BST_CHECKED : BST_UNCHECKED);
+    if (id >= Globe && id <= ShowHidden && IsToggle(id)) m_buttons[id - Globe].SetCheck(value ? BST_CHECKED : BST_UNCHECKED);
     if (id == Hour)  m_sliderHour.SetPos(value);
     if (id == Date)  m_sliderDate.SetPos(value);
     if (id == Field) m_comboField.SetCurSel(value);
@@ -224,7 +250,113 @@ void CWorldPage::UpdateTimeText()
 // 콜백 전달. 눌린 채로 있는 단추는 체크 여부, 나머지는 1
 void CWorldPage::OnButton(UINT id)
 {
-    if (m_callback.onChange) m_callback.onChange(id, IsToggle(id) ? m_buttons[id - Satellite].GetCheck() == BST_CHECKED : 1);
+    // 이 탭 안에서 처리하는 단추
+    if (id >= LayerSection && id <= StyleSection) { SelectSection(static_cast<Control>(id)); return; }
+    if (id == FirstAction || id == SecondAction) {
+        if (m_section == EarthSection) {
+            if (m_callback.onEarthShow) m_callback.onEarthShow(-1, id == FirstAction);
+            return;
+        }
+        const int32_t target = m_selected + (id == FirstAction ? -1 : 1); // 옮긴 뒤의 자리
+        if (target < 0 || target >= static_cast<int32_t>(m_layers.size())) return;
+        const int32_t index = m_selected;
+        m_selected = target; // 옮긴 레이어를 계속 고른 채로 둠
+        if (m_callback.onLayerMove) m_callback.onLayerMove(index, index - target);
+        return;
+    }
+    if (m_callback.onChange) m_callback.onChange(id, IsToggle(id) ? m_buttons[id - Globe].GetCheck() == BST_CHECKED : 1);
+}
+
+// 고른 묶음의 컨트롤만 보임
+void CWorldPage::SelectSection(Control section)
+{
+    m_section = section;
+    for (int32_t id = LayerSection; id <= StyleSection; id++) m_buttons[id - Globe].SetCheck(id == section ? BST_CHECKED : BST_UNCHECKED);
+    const bool isStyle = section == StyleSection, isLayer = section == LayerSection;
+    m_comboField.ShowWindow(isStyle ? SW_SHOW : SW_HIDE);
+    m_legend.ShowWindow(isStyle ? SW_SHOW : SW_HIDE);
+    m_list.ShowWindow(isStyle ? SW_HIDE : SW_SHOW);
+    for (int32_t id : { FirstAction, SecondAction }) m_buttons[id - Globe].ShowWindow(isStyle ? SW_HIDE : SW_SHOW);
+    m_sliderOpacity.ShowWindow(isLayer ? SW_SHOW : SW_HIDE);
+    m_staticOpacity.ShowWindow(isLayer ? SW_SHOW : SW_HIDE);
+    m_buttons[FirstAction - Globe].SetWindowText(isLayer ? _T("위로") : _T("모두 켜기"));
+    m_buttons[SecondAction - Globe].SetWindowText(isLayer ? _T("아래로") : _T("모두 끄기"));
+    if (!isStyle) UpdateList();
+}
+
+void CWorldPage::SetLayers(std::vector<ListRow> rows)
+{
+    if (rows == m_layers) return;
+    m_layers = std::move(rows);
+    m_selected = std::clamp(m_selected, 0, (std::max)(0, static_cast<int32_t>(m_layers.size()) - 1));
+    if (m_section == LayerSection) UpdateList();
+}
+
+void CWorldPage::SetEarth(std::vector<ListRow> rows)
+{
+    if (rows == m_earth) return;
+    m_earth = std::move(rows);
+    if (m_section == EarthSection) UpdateList();
+}
+
+// 이름이 그대로면 체크만 고쳐 깜빡임을 막음
+void CWorldPage::UpdateList()
+{
+    const std::vector<ListRow>& rows = m_section == EarthSection ? m_earth : m_layers;
+    const int32_t count = static_cast<int32_t>(rows.size());
+    bool isSame = m_list.GetCount() == count;
+    for (int32_t i = 0; i < count && isSame; i++) {
+        CString name;
+        m_list.GetText(i, name);
+        isSame = name == rows[i].name.c_str();
+    }
+    if (!isSame) {
+        m_list.SetRedraw(FALSE);
+        m_list.ResetContent();
+        for (const ListRow& row : rows) m_list.AddString(row.name.c_str());
+        m_list.SetRedraw(TRUE);
+        m_list.Invalidate();
+    }
+    for (int32_t i = 0; i < count; i++) if ((m_list.GetCheck(i) == BST_CHECKED) != rows[i].isShown) m_list.SetCheck(i, rows[i].isShown ? BST_CHECKED : BST_UNCHECKED);
+    if (m_section == LayerSection) m_list.SetCurSel(m_selected);
+    UpdateOpacity();
+}
+
+void CWorldPage::UpdateOpacity()
+{
+    const int32_t opacity = m_selected < static_cast<int32_t>(m_layers.size()) ? m_layers[m_selected].opacity : -1;
+    m_sliderOpacity.EnableWindow(opacity >= 0);
+    m_sliderOpacity.SetPos(opacity >= 0 ? opacity : 100);
+    CString text;
+    if (opacity >= 0) text.Format(_T("불투명 %d%%"), opacity);
+    else text = _T("불투명 -"); // 건물은 켜고 끄기만 함
+    m_staticOpacity.SetWindowText(text);
+}
+
+// 체크가 바뀐 줄을 찾아 전달. Ctrl을 누르고 있으면 다른 배경 지도를 끄지 않고 겹침
+void CWorldPage::OnListCheck()
+{
+    const std::vector<ListRow>& rows = m_section == EarthSection ? m_earth : m_layers;
+    for (int32_t i = 0; i < static_cast<int32_t>(rows.size()); i++) {
+        const bool isShown = m_list.GetCheck(i) == BST_CHECKED;
+        if (isShown == rows[i].isShown) continue;
+        if (m_section == LayerSection) {
+            m_selected = i;
+            UpdateOpacity();
+            if (m_callback.onLayerShow) m_callback.onLayerShow(i, isShown, GetKeyState(VK_CONTROL) < 0);
+        }
+        else if (m_callback.onEarthShow) m_callback.onEarthShow(i, isShown);
+        UpdateList(); // 바꾸지 못했으면 체크를 되돌림
+        return; // 콜백이 rows를 바꿈
+    }
+}
+
+// 고른 레이어의 불투명한 정도를 보임
+void CWorldPage::OnListSelect()
+{
+    if (m_section != LayerSection || m_list.GetCurSel() < 0) return;
+    m_selected = m_list.GetCurSel();
+    UpdateOpacity();
 }
 
 // 건물 색 목록에서 고른 번호 전달
@@ -241,5 +373,7 @@ void CWorldPage::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
         UpdateTimeText();
         if (m_callback.onChange) m_callback.onChange(slider == &m_sliderHour ? Hour : Date, slider->GetPos());
     }
+    if (pScrollBar && pScrollBar->GetSafeHwnd() == m_sliderOpacity.GetSafeHwnd() && m_callback.onLayerOpacity)
+        m_callback.onLayerOpacity(m_selected, m_sliderOpacity.GetPos());
     CWnd::OnHScroll(nSBCode, nPos, pScrollBar);
 }

@@ -49,16 +49,23 @@ namespace World
 	}
 
 	// 지형 타일을 읽고 칸마다 기울기를 계산하는 함수 만들기
-	std::function<std::unique_ptr<TerrainData>(const TileKey&)> MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath)
+	std::function<std::unique_ptr<TerrainData>(const TileKey&)> MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath, bool isFlat)
 	{
 		auto database = std::make_shared<TileDatabase>(utf8Path), world = std::make_shared<TileDatabase>(utf8WorldPath);
-		return [database, world](const TileKey& key) -> std::unique_ptr<TerrainData> {
+		return [database, world, isFlat](const TileKey& key) -> std::unique_ptr<TerrainData> {
 			auto data = std::make_unique<TerrainData>();
 			// 넓은 줌은 우리나라와 이웃 나라를 합쳐 둔 전 세계 파일을 먼저 찾음
 			const int64_t id = GetTileId(TileLayer::Terrain, key.z, key.x, key.y);
 			auto decode = [&](const uint8_t* bytes, size_t size) { return DecodeTerrain(bytes, size, data->tile); };
 			if (world->Read(id, decode)) data->tile.step = key.z <= kWorldTerrainMaxZoom ? kWorldHeightStep : kHeightStep;
 			else if (!database->Read(id, decode)) return nullptr;
+			if (isFlat) {
+				for (uint16_t& value : data->tile.heights) value = PackHeight(FlattenHeight(value * data->tile.step + kHeightBase));
+				data->tile.step = kHeightStep;
+				data->normals.assign(kGridSize * kGridSize * 2, 128); // 기울기 없음
+				data->maxHeight = kFlatHeight;
+				return data;
+			}
 			const float step     = data->tile.step;
 			const float cellSize = static_cast<float>(GetTileMeters(key) / (kGridSize - 1)); // 한 칸의 길이 (m)
 
@@ -149,14 +156,20 @@ namespace World
 		}
 	}
 
+	void FlattenBuildings(BuildingTile& tile)
+	{
+		for (BuildingRecord& record : tile.records) record.ground = record.lowest = kFlatHeight;
+	}
+
 	// 건물 타일을 읽고 그릴 정점까지 만드는 함수 만들기
-	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path)
+	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path, bool isFlat)
 	{
 		auto database = std::make_shared<TileDatabase>(utf8Path);
-		return [database](const TileKey& key) -> std::unique_ptr<BuildingData> {
+		return [database, isFlat](const TileKey& key) -> std::unique_ptr<BuildingData> {
 			auto data = std::make_unique<BuildingData>();
 			if (!database->Read(GetTileId(TileLayer::Building, key.z, key.x, key.y),
 				[&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, data->tile); })) return nullptr;
+			if (isFlat) FlattenBuildings(data->tile);
 			BuildBuildingMesh(*data, GetTileMeters(key));
 			return data;
 		};
@@ -212,24 +225,31 @@ namespace World
 		return image;
 	}
 
-	// 타일이 브이월드가 그림을 주는 줌과 범위에 걸치는지
-	bool IsVWorldArea(const TileKey& key)
+	// 비치는 그림은 색에 투명도를 미리 곱해 가장자리에 다른 색이 배어 나오지 않게 하고, 나머지는 완전히 불투명하게 함
+	static void PrepareAlpha(ImageData& image, bool isTransparent)
 	{
-		if (key.z < 6 || key.z > 19) return false;
-		glm::dvec2 southWest = Geo::TileToLonLat({ key.x * 1.0, key.y + 1.0 }, key.z);
-		glm::dvec2 northEast = Geo::TileToLonLat({ key.x + 1.0, key.y * 1.0 }, key.z);
-		if (key.z < 10) return northEast.x > 112.0 && southWest.x < 144.0 && northEast.y > 28.0 && southWest.y < 47.0;
-		return northEast.x > 124.0 && southWest.x < 132.5 && northEast.y > 32.5 && southWest.y < 43.2;
+		for (size_t i = 0; i + 3 < image.pixels.size(); i += 4) {
+			uint8_t* pixel = &image.pixels[i];
+			if (!isTransparent) pixel[3] = 255;
+			else for (int32_t channel = 0; channel < 3; channel++) pixel[channel] = static_cast<uint8_t>((pixel[channel] * pixel[3] + 127) / 255);
+		}
 	}
 
-	void Downloads::SetError(const std::wstring& text)
+	// 글 안의 표시(mark)를 모두 value로 바꿈
+	static void Replace(std::wstring& text, const std::wstring& mark, const std::wstring& value)
+	{
+		for (size_t place = text.find(mark); place != std::wstring::npos; place = text.find(mark, place + value.size())) text.replace(place, mark.size(), value);
+	}
+
+	void Downloads::SetError(int32_t source, const std::wstring& text)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		if (text != m_error && !text.empty()) Log("지도 그림을 받지 못함: " + std::string(CW2A(text.c_str())));
-		m_error = text;
+		std::wstring& error = m_errors[source];
+		if (text != error && !text.empty()) Log("지도 그림을 받지 못함: " + std::string(CW2A(text.c_str())));
+		error = text;
 	}
 
-	// 브이월드가 그림 대신 보낸 안내문에서 이유만 꺼냄. 안내문이 아니면 빈 글
+	// 서버가 그림 대신 보낸 안내문에서 이유만 꺼냄. 안내문이 아니면 빈 글
 	static std::wstring FindRefusal(const std::vector<uint8_t>& bytes)
 	{
 		if (bytes.empty() || bytes[0] != '<') return L"";
@@ -248,50 +268,73 @@ namespace World
 		m_requests.clear();
 	}
 
-	// 지도 그림을 브이월드에서 받거나 전 세계 타일 파일에서 읽는 함수 만들기
+	// 지도 그림을 서버에서 받거나 전 세계 타일 파일에서 읽는 함수 만들기
 	std::function<std::unique_ptr<ImageData>(const TileKey&)> MakeImageLoader(const std::wstring& apiKey, const std::string& utf8WorldPath,
 		std::shared_ptr<Downloads> downloads)
 	{
-		// 스레드마다 연결을 하나 만들어 계속 사용 (타일마다 새로 연결하지 않음)
+		// 스레드마다 서버별 연결을 하나씩 만들어 계속 사용 (타일마다 새로 연결하지 않음)
 		struct Connection
 		{
-			HINTERNET session = nullptr, server = nullptr; // 프로그램 하나의 연결 설정, 브이월드 서버와의 연결
+			HINTERNET session = nullptr;                          // 이 스레드의 연결 설정
+			std::unordered_map<std::wstring, HINTERNET> servers;  // 서버 주소 -> 연결
 			Connection()
 			{
 				session = WinHttpOpen(L"SHPViewer/2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-				if (session) {
-					WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000); // 주소 찾기, 연결, 보내기, 받기 (ms)
-					server = WinHttpConnect(session, L"api.vworld.kr", INTERNET_DEFAULT_HTTPS_PORT, 0);
-				}
+				if (session) WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000); // 주소 찾기, 연결, 보내기, 받기 (ms)
 			}
 			~Connection()
 			{
-				if (server) WinHttpCloseHandle(server);
+				for (auto& [name, server] : servers) if (server) WinHttpCloseHandle(server);
 				if (session) WinHttpCloseHandle(session);
+			}
+			HINTERNET Connect(const std::wstring& name) // 처음 쓰는 서버면 연결을 만듦. 만들지 못하면 nullptr
+			{
+				if (!session) return nullptr;
+				HINTERNET& server = servers[name];
+				if (!server) server = WinHttpConnect(session, name.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+				return server;
 			}
 		};
 		auto connection = std::make_shared<Connection>();
 		auto world = std::make_shared<TileDatabase>(utf8WorldPath);
 		return [connection, apiKey, world, downloads](const TileKey& key) -> std::unique_ptr<ImageData> {
+			const ImageSource* source = GetImageSource(key.layer);
+			if (!source) return std::make_unique<ImageData>();
+
 			// 전 세계 사진
-			if (key.layer == static_cast<int32_t>(MapStyle::World)) {
+			if (source->IsFile()) {
 				std::unique_ptr<ImageData> image;
 				world->Read(GetTileId(TileLayer::WorldImage, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) {
 					image = DecodeImage(std::vector<uint8_t>(bytes, bytes + size));
 					return true;
 				});
-				return image ? std::move(image) : std::make_unique<ImageData>();
+				if (!image) return std::make_unique<ImageData>();
+				PrepareAlpha(*image, source->isTransparent);
+				return image;
 			}
 
-			// 브이월드 요청 보내기
-			const bool isSatellite = key.layer == static_cast<int32_t>(MapStyle::Satellite);
-			const std::wstring layer = isSatellite ? L"Satellite" : L"Base", extension = isSatellite ? L"jpeg" : L"png";
-			if (!connection->server || apiKey.empty()) return nullptr;
-			std::wstring path = L"/req/wmts/1.0.0/" + apiKey + L"/" + layer + L"/" + std::to_wstring(key.z) + L"/" + std::to_wstring(key.y) + L"/"
-				+ std::to_wstring(key.x) + L"." + extension;
-			HINTERNET request = WinHttpOpenRequest(connection->server, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+			// 주소 만들기. 인증키는 브이월드에만 보냄
+			std::wstring path = source->path;
+			if (path.find(L"{key}") != std::wstring::npos) {
+				const bool isVWorld = source->server == L"api.vworld.kr";
+				if (!isVWorld || apiKey.empty()) {
+					downloads->SetError(key.layer, source->name + (isVWorld ? L": 인증키가 없음" : L": {key}는 브이월드 주소에만 쓸 수 있음"));
+					return nullptr;
+				}
+				Replace(path, L"{key}", apiKey);
+			}
+			Replace(path, L"{z}", std::to_wstring(key.z));
+			Replace(path, L"{x}", std::to_wstring(key.x));
+			Replace(path, L"{y}", std::to_wstring(key.y));
+
+			// 요청 보내기
+			HINTERNET server = connection->Connect(source->server);
+			if (!server) return nullptr;
+			HINTERNET request = WinHttpOpenRequest(server, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
 				WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
 			if (!request) return nullptr;
+			DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER; // 인증키가 든 주소가 다른 서버로 넘어가지 않게 함
+			if (source->path.find(L"{key}") != std::wstring::npos) WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 			if (!downloads->Add(request)) { WinHttpCloseHandle(request); return nullptr; }
 			std::vector<uint8_t> bytes;
 			DWORD status = 0, statusSize = sizeof(status);
@@ -312,15 +355,18 @@ namespace World
 				}
 			}
 			if (downloads->Remove(request)) WinHttpCloseHandle(request);
-			if (status == 404 || status == 564) return std::make_unique<ImageData>(); // 브이월드에 없는 그림
+			if (status == 404 || status == 564) return std::make_unique<ImageData>(); // 서버에 없는 그림
 			if (bytes.empty()) { // 받지 못한 그림은 잠시 뒤에 다시 받음
-				downloads->SetError(status == 0 ? L"브이월드 서버에 연결하지 못함" : status == 200 ? L"받다가 끊김" : L"HTTP " + std::to_wstring(status));
+				downloads->SetError(key.layer, source->name + L": "
+					+ (status == 0 ? L"서버에 연결하지 못함" : status == 200 ? L"받다가 끊김" : L"HTTP " + std::to_wstring(status)));
 				return nullptr;
 			}
 			const std::wstring refusal = FindRefusal(bytes); // 인증키가 틀리면 200과 함께 이유를 적은 XML을 보냄
-			downloads->SetError(refusal);
+			downloads->SetError(key.layer, refusal.empty() ? L"" : source->name + L": " + refusal);
 			if (!refusal.empty()) return nullptr;
-			return DecodeImage(bytes); // 압축도 이 스레드에서 풀어 화면이 끊기지 않게 함
+			std::unique_ptr<ImageData> image = DecodeImage(bytes); // 압축도 이 스레드에서 풀어 화면이 끊기지 않게 함
+			if (image) PrepareAlpha(*image, source->isTransparent);
+			return image;
 		};
 	}
 
@@ -333,9 +379,10 @@ namespace World
 	}
 
 	// 읽을 타일 파일 정하기. utf8WorldPath가 비었으면 전 세계 파일 없이 사용
-	void HeightReader::Initialize(const std::string& utf8Path, const std::string& utf8WorldPath)
+	void HeightReader::Initialize(const std::string& utf8Path, const std::string& utf8WorldPath, bool isFlat)
 	{
-		m_load = MakeTerrainLoader(utf8Path, utf8WorldPath);
+		m_load = MakeTerrainLoader(utf8Path, utf8WorldPath, isFlat);
+		m_tiles.clear();
 		m_hasWorldFile = !utf8WorldPath.empty();
 	}
 

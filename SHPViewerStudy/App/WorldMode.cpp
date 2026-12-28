@@ -170,8 +170,9 @@ CString WorldMode::DescribePick(const World::PickResult& pick) const
 	if (!pick.isBuilding) return text;
 
 	const LPCTSTR sources[] = { _T("높이 값"), _T("층수로 계산"), _T("바닥 넓이로 추정") }; // 건물 높이를 알아낸 방법
-	text.AppendFormat(_T("\n건물 높이 %.1f m (%s)\n바닥 해발 %.1f m\n\n"),
-		pick.building.height, sources[(std::min)(static_cast<int>(pick.building.heightSource), 2)], pick.building.ground);
+	text.AppendFormat(_T("\n건물 높이 %.1f m (%s)\n"), pick.building.height, sources[(std::min)(static_cast<int>(pick.building.heightSource), 2)]);
+	if (const_cast<World::WorldScene&>(m_scene).GetSettings().isShowRelief) text.AppendFormat(_T("바닥 해발 %.1f m\n"), pick.building.ground); // 높낮이를 끄면 실제 값이 아님
+	text += _T("\n");
 	for (const auto& [name, value] : m_attributes.Read(pick.building)) text.AppendFormat(_T("%s: %s\n"), name.c_str(), value.c_str());
 	return text;
 }

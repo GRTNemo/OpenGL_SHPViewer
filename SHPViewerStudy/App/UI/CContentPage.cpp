@@ -4,6 +4,8 @@
 BEGIN_MESSAGE_MAP(CContentPage, CWnd)
     ON_BN_CLICKED(CContentPage::Start, &CContentPage::OnStart)
     ON_LBN_DBLCLK(CContentPage::List,  &CContentPage::OnStart)
+    ON_LBN_SELCHANGE(CContentPage::List, &CContentPage::OnSelect)
+    ON_CONTROL_RANGE(CBN_SELCHANGE, CContentPage::FirstOption, CContentPage::FirstOption + CContentPage::kOptionCount - 1, &CContentPage::OnOption)
     ON_CONTROL_RANGE(BN_CLICKED, CContentPage::FirstButton, CContentPage::FirstButton + CContentPage::kButtonCount - 1, &CContentPage::OnButton)
 END_MESSAGE_MAP()
 
@@ -24,6 +26,8 @@ void CContentPage::CreateTabControls()
     // 콘텐츠 단추는 SetButtons로 이름을 받을 때까지 숨김
     for (int32_t i = 0; i < kButtonCount; i++)
         m_buttons[i].Create(_T(""), WS_CHILD | BS_PUSHBUTTON | BS_MULTILINE, CRect(0, 0, 10, 10), this, FirstButton + i);
+    for (int32_t i = 0; i < kOptionCount; i++)
+        m_comboOptions[i].Create(WS_CHILD | WS_VSCROLL | CBS_DROPDOWNLIST, CRect(0, 0, 10, 200), this, FirstOption + i);
 }
 
 // 위에서부터 차례로 컨트롤 배치
@@ -35,6 +39,7 @@ void CContentPage::Resize(UISize& uiSize)
     y += uiSize.buttonHeight * 3 + uiSize.marginY;
     m_buttonStart.MoveWindow(0, y, uiSize.buttonWidth, uiSize.buttonHeight);
     y += btnHeightGap + uiSize.marginY;
+    for (int32_t i = 0; i < kOptionCount; i++) m_comboOptions[i].MoveWindow(0, y + btnHeightGap * i, uiSize.buttonWidth, uiSize.buttonHeight * 6);
     for (CButton& button : m_buttons) {
         button.MoveWindow(0, y, uiSize.buttonWidth, uiSize.buttonHeight);
         y += btnHeightGap;
@@ -50,14 +55,39 @@ void CContentPage::Resize(UISize& uiSize)
     m_staticText.SetFont(&m_fontSmall);
     m_buttonStart.SetFont(&uiSize.font);
     for (CButton& button : m_buttons) button.SetFont(&m_fontSmall);
+    for (CComboBox& combo : m_comboOptions) combo.SetFont(&m_fontSmall);
 }
 
 // 콘텐츠 목록을 채우고 첫 번째를 고름
-void CContentPage::SetList(const std::vector<std::wstring>& names)
+void CContentPage::SetList(std::vector<Row> rows)
 {
+    m_rows = std::move(rows);
     m_list.ResetContent();
-    for (const std::wstring& name : names) m_list.AddString(name.c_str());
+    for (const Row& row : m_rows) m_list.AddString(row.name.c_str());
     m_list.SetCurSel(0);
+    UpdateOptions();
+}
+
+// 고른 콘텐츠의 설정 목록. 실행 중이거나 쓰지 않는 것은 숨김
+void CContentPage::UpdateOptions()
+{
+    const int32_t index = m_list.GetCurSel();
+    const size_t  count = !m_isRunning && index >= 0 && index < static_cast<int32_t>(m_rows.size()) ? m_rows[index].options.size() : 0;
+    for (size_t i = 0; i < kOptionCount; i++) {
+        CComboBox& combo = m_comboOptions[i];
+        combo.ShowWindow(i < count ? SW_SHOW : SW_HIDE);
+        if (i >= count) continue;
+        combo.ResetContent();
+        for (const std::wstring& choice : m_rows[index].options[i].choices) combo.AddString(choice.c_str());
+        combo.SetCurSel(m_rows[index].options[i].choice);
+    }
+}
+
+// 고른 설정을 콘텐츠마다 기억
+void CContentPage::OnOption(UINT id)
+{
+    const int32_t index = m_list.GetCurSel(), option = id - FirstOption;
+    if (index >= 0 && option < static_cast<int32_t>(m_rows[index].options.size())) m_rows[index].options[option].choice = m_comboOptions[option].GetCurSel();
 }
 
 // 실행 중에는 다른 콘텐츠를 고르지 못하게 목록을 막음
@@ -66,6 +96,7 @@ void CContentPage::SetRunning(bool isRunning)
     m_isRunning = isRunning;
     m_buttonStart.SetWindowText(isRunning ? _T("끝내기") : _T("시작"));
     m_list.EnableWindow(!isRunning);
+    UpdateOptions();
 }
 
 // 콘텐츠가 보낸 글 표시
@@ -92,7 +123,11 @@ void CContentPage::OnStart()
     if (m_isRunning) {
         if (m_callback.onStop) m_callback.onStop();
     }
-    else if (m_list.GetCurSel() >= 0 && m_callback.onStart) m_callback.onStart(m_list.GetCurSel());
+    else if (m_list.GetCurSel() >= 0 && m_callback.onStart) {
+        std::vector<int32_t> choices;
+        for (const Option& option : m_rows[m_list.GetCurSel()].options) choices.push_back(option.choice);
+        m_callback.onStart(m_list.GetCurSel(), choices);
+    }
 }
 
 // 콘텐츠가 만든 단추의 번호(0부터) 전달

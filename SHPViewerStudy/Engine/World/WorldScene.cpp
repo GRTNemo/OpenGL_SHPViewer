@@ -66,7 +66,7 @@ namespace World
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(FrameUniforms), nullptr, GL_DYNAMIC_DRAW);
 		glGenVertexArrays(1, &m_emptyVao);
 
-		// 자료가 없는 곳에 쓰는 흰 그림과 높이 0m의 평평한 바다
+		// 건물 색이 없을 때 쓰는 흰 그림과 높이 0m의 평평한 바다
 		auto makeTexture = [](GLuint& texture, GLenum internalFormat, int32_t size, GLenum format, GLenum type, const void* data) {
 			glGenTextures(1, &texture);
 			glBindTexture(GL_TEXTURE_2D, texture);
@@ -95,12 +95,12 @@ namespace World
 		glGenFramebuffers(1, &m_shadowTarget);
 
 		// 타일을 읽는 스레드 시작
-		m_heights.Initialize(m_tileFile, m_worldFile);
+		m_heights.Initialize(m_tileFile, m_worldFile, m_isHeightsFlat);
 		CreateGrids();
 		CreatePoles();
 		m_downloads = std::make_shared<Downloads>();
-		m_terrainQueue.Start(3, [this] { return MakeTerrainLoader(m_tileFile, m_worldFile); });
-		m_buildingQueue.Start(3, [this] { return MakeBuildingLoader(m_tileFile); });
+		m_terrainQueue.Start(3, [this, isFlat = m_isFlat] { return MakeTerrainLoader(m_tileFile, m_worldFile, isFlat); });
+		m_buildingQueue.Start(3, [this, isFlat = m_isFlat] { return MakeBuildingLoader(m_tileFile, isFlat); });
 		m_imageQueue.Start(8, [this] { return MakeImageLoader(m_apiKey, m_worldFile, m_downloads); });
 		m_isReady = true;
 		return true;
@@ -116,9 +116,56 @@ namespace World
 		for (auto& [id, entry] : m_buildings) Release(entry);
 		m_buildings.clear();
 		m_buildingBytes = 0;
-		m_buildingQueue.Start(3, [this] { return MakeBuildingLoader(m_tileFile); });
+		m_visibleBuildings.clear();
+		m_buildingQueue.Start(3, [this, isFlat = m_isFlat] { return MakeBuildingLoader(m_tileFile, isFlat); });
 		SetFactsReader(m_factsReader);
 		ReDraw();
+	}
+
+	// 지형 타일과 극지방을 모두 버리고 처음부터 다시 읽음
+	void WorldScene::ReloadTerrain()
+	{
+		m_terrainQueue.Stop();
+		for (auto& [id, entry] : m_terrain) {
+			glDeleteTextures(1, &entry.heights);
+			glDeleteTextures(1, &entry.normals);
+		}
+		m_terrain.clear();
+		ReleasePoles();
+		CreatePoles();
+		m_terrainQueue.Start(3, [this, isFlat = m_isFlat] { return MakeTerrainLoader(m_tileFile, m_worldFile, isFlat); });
+		ReDraw();
+	}
+
+	// 땅 높이 읽기. 높낮이 설정을 바꾼 바로 뒤에 불러도 맞는 높이를 돌려줌
+	HeightReader& WorldScene::GetHeights()
+	{
+		if (m_isHeightsFlat == m_settings.isShowRelief) {
+			m_isHeightsFlat = !m_settings.isShowRelief;
+			m_heights.Initialize(m_tileFile, m_worldFile, m_isHeightsFlat);
+		}
+		return m_heights;
+	}
+
+	std::wstring WorldScene::GetImageError() const
+	{
+		for (const ShownImage& shown : m_shownImages) {
+			const std::wstring error = m_downloads->GetError(shown.number);
+			if (!error.empty()) return error;
+		}
+		return L"";
+	}
+
+	std::wstring WorldScene::GetCredits() const
+	{
+		std::vector<std::wstring> credits;
+		for (const ShownImage& shown : m_shownImages) {
+			if (!shown.source->credit.empty() && std::find(credits.begin(), credits.end(), shown.source->credit) == credits.end())
+				credits.push_back(shown.source->credit);
+		}
+		std::wstring text;
+		for (const std::wstring& credit : credits) text += (text.empty() ? L"" : L", ") + credit;
+		return text;
 	}
 
 	// 속성을 읽는 방법을 바꾸고 읽기 스레드를 다시 시작
@@ -164,12 +211,7 @@ namespace World
 			glDeleteBuffers(1, &grid.indexBuffer);
 		}
 		m_objects.Destroy();
-		for (Pole& pole : m_poles) {
-			glDeleteVertexArrays(1, &pole.vao);
-			glDeleteBuffers(2, pole.buffers);
-			glDeleteTextures(1, &pole.texture);
-			pole = Pole();
-		}
+		ReleasePoles();
 		const GLuint textures[]      = { m_whiteTexture, m_seaHeights, m_seaNormals, m_resolveColor, m_shadowMap, m_depthMap, m_ambientMap };
 		const GLuint targets[]       = { m_sceneTarget, m_resolveTarget, m_shadowTarget, m_depthTarget, m_ambientTarget };
 		const GLuint renderbuffers[] = { m_sceneColor, m_sceneDepth };
@@ -205,6 +247,11 @@ namespace World
 			m_visibleBuildings.clear();
 			m_visibleTerrain.clear();
 			if (!m_frame.m_isGlobe) ReturnToKorea();
+		}
+		if (m_isReady && m_isFlat == m_settings.isShowRelief) {
+			m_isFlat = !m_settings.isShowRelief;
+			ReloadTerrain();
+			ReloadBuildings();
 		}
 		if (!m_frame.m_isGlobe) m_camera.m_height = (std::min)(m_camera.m_height, 2.0e6);
 		m_camera.Update(m_frame);
@@ -531,18 +578,8 @@ namespace World
 		nodes.clear();
 		std::vector<TileKey> stack = GetRootTiles();
 		const float splitRatio = static_cast<float>(m_pixelsPerRadian / 256.0 / 1.5 * m_settings.detail);
-		const double now = GetNow();
 		if (isRequesting) m_retryAt = -1.0;
-		auto requestImage = [&](const TileKey& key, float priority) { // 없는 그림을 요청. 받지 못했던 그림은 60초 뒤에 다시 요청
-			auto entry = m_images.find(key.GetId());
-			if (entry == m_images.end()) { m_imageRequests.push_back({ key, priority }); return; }
-			entry->second.used = m_frameNumber;
-			if (entry->second.failedAt < 0.0) return;
-			if (now - entry->second.failedAt > 60.0) { m_images.erase(entry); m_imageRequests.push_back({ key, priority + 10.0f }); }
-			else if (m_retryAt < 0.0 || entry->second.failedAt + 61.0 < m_retryAt) m_retryAt = entry->second.failedAt + 61.0;
-		};
 		const int32_t terrainMinZoom = m_worldFile.empty() ? kTerrainMinZoom : 0;
-		const int32_t styleMinZoom   = GetStyleMinZoom();
 		while (!stack.empty()) {
 			TileKey key = stack.back();
 			stack.pop_back();
@@ -563,13 +600,7 @@ namespace World
 					if (entry != m_terrain.end()) entry->second.used = m_frameNumber;
 					else m_terrainRequests.push_back({ key, priority });
 				}
-				if (m_settings.isShowMap) {
-					TileKey imageKey = key;
-					imageKey.layer = static_cast<int32_t>(MapStyle::World);
-					if (!m_worldFile.empty() && key.z <= kWorldImageMaxZoom) requestImage(imageKey, priority);
-					imageKey.layer = static_cast<int32_t>(m_settings.mapStyle);
-					if (key.z >= styleMinZoom && IsVWorldArea(key)) requestImage(imageKey, priority);
-				}
+				RequestImages(key, priority);
 			}
 			// 지구에서 넓은 타일은 2차식으로 둥근 모양을 나타낼 수 없어 거리와 상관없이 나눔
 			bool isSplit = key.z < (std::min)(kImageMaxZoom, m_settings.maxZoom)
@@ -618,7 +649,7 @@ namespace World
 	void WorldScene::SelectBuildings(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting)
 	{
 		nodes.clear();
-		if (!m_settings.isShowBuilding || m_camera.m_height > kBuildingRange[0] * m_settings.detail + 2000.0) return;
+		if (!m_settings.layers.IsKindShown(LayerKind::Building) || m_camera.m_height > kBuildingRange[0] * m_settings.detail + 2000.0) return;
 		// 카메라 둘레의 가장 넓은 건물 타일부터 확인
 		glm::dvec2 center = Geo::LonLatToTile({ m_camera.m_longitude, m_camera.m_latitude }, kBuildingMinZoom);
 		double tileMeters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(m_camera.m_latitude * Geo::kDegToRad) / std::ldexp(1.0, kBuildingMinZoom);
@@ -639,19 +670,21 @@ namespace World
 	// 날짜와 시각으로 태양 방향과 하늘빛을 정한다
 	void WorldScene::UpdateSun()
 	{
-		const glm::dvec3 localSun = GetSunDirection(m_camera.m_longitude, m_camera.m_latitude, m_settings.hour, m_settings.dayOfYear);
-		glm::vec3 sun = glm::vec3(m_frame.GetAxes({ m_camera.m_longitude, m_camera.m_latitude, 0.0 }) * localSun);
-		float altitude = static_cast<float>(localSun.z); // 지평선 0, 머리 위 1
 		auto getSmoothStep = [](float start, float end, float value) { // start에서 0, end에서 1로 부드럽게 변함
 			float ratio = std::clamp((value - start) / (end - start), 0.0f, 1.0f);
 			return ratio * ratio * (3.0f - 2.0f * ratio);
 		};
+		const float space = m_frame.m_isGlobe ? getSmoothStep(100000.0f, 1500000.0f, static_cast<float>(m_camera.m_height)) : 0.0f; // 0 땅 ~ 1 우주
+		glm::dvec3 localSun = GetSunDirection(m_camera.m_longitude, m_camera.m_latitude, m_settings.hour, m_settings.dayOfYear);
+		if (!m_settings.isShowDayNight) // 늘 낮: 땅에서는 남서쪽 하늘의 해, 우주에서는 보이는 쪽이 고르게 밝도록 카메라 쪽의 해
+			localSun = glm::normalize(glm::mix(glm::dvec3(-0.35, -0.45, 0.82), glm::dvec3(0.0, 0.0, 1.0), static_cast<double>(space)));
+		glm::vec3 sun = glm::vec3(m_frame.GetAxes({ m_camera.m_longitude, m_camera.m_latitude, 0.0 }) * localSun);
+		float altitude = static_cast<float>(localSun.z); // 지평선 0, 머리 위 1
 		float day      = getSmoothStep(-0.12f, 0.12f, altitude); // 0 밤 ~ 1 낮
 		float high     = getSmoothStep(0.0f, 0.45f, altitude);   // 0 노을 ~ 1 한낮
 		float strength = getSmoothStep(-0.02f, 0.10f, altitude); // 햇빛 세기
 
 		// 우주에서는 카메라 아래가 밤이어도 해가 비치는 쪽이 보여야 하므로, 밝기를 낮 기준으로 두고 셰이더가 지점마다 밤을 계산
-		const float space = m_frame.m_isGlobe ? getSmoothStep(100000.0f, 1500000.0f, static_cast<float>(m_camera.m_height)) : 0.0f; // 0 땅 ~ 1 우주
 		day      = glm::mix(day, 1.0f, space);
 		high     = glm::mix(high, 1.0f, space);
 		strength = glm::mix(strength, 1.0f, space);
@@ -664,12 +697,15 @@ namespace World
 		m_uniforms.groundLight  = glm::vec4(glm::mix(glm::vec3(0.05f, 0.06f, 0.09f), glm::vec3(0.40f, 0.39f, 0.37f), day), 0.0f);
 		glm::vec3 fog    = glm::mix(glm::vec3(0.05f, 0.07f, 0.12f), glm::mix(glm::vec3(0.86f, 0.62f, 0.46f), glm::vec3(0.76f, 0.84f, 0.92f), high), day);
 		glm::vec3 zenith = glm::mix(glm::vec3(0.01f, 0.02f, 0.05f), glm::mix(glm::vec3(0.25f, 0.33f, 0.52f), glm::vec3(0.25f, 0.47f, 0.80f), high), day);
+		if (!m_settings.isShowSky) fog = zenith = m_settings.background * glm::mix(0.12f, 1.0f, day); // 밤에는 바탕도 어둡게
 		// 지평선까지의 거리(m). 우주에서는 땅이 뿌옇게 덮이지 않게 늘림
 		double horizon = 3570.0 * std::sqrt((std::max)(m_camera.m_height, 1.0)) * (1.0 + space * 8.0);
 		m_uniforms.fogColor    = glm::vec4(fog, m_settings.isShowFog ? static_cast<float>(1.0 / (std::max)(35000.0, horizon * 1.5)) : 0.0f);
+		if (!m_settings.isShowSky) m_uniforms.fogColor.w *= 1.0f - space; // 우주에서 지구를 덮는 푸른빛도 공기이므로 함께 끔
 		m_uniforms.zenithColor = glm::vec4(zenith, static_cast<float>(m_camera.m_height));
 		m_uniforms.up          = glm::vec4(glm::vec3(m_camera.m_worldUp), static_cast<float>(std::fmod(GetNow(), 3600.0)));
 		m_uniforms.earthCenter = m_frame.m_isGlobe ? glm::vec4(glm::vec3(-m_camera.m_eye), static_cast<float>(Geo::kSemiMajor)) : glm::vec4(0.0f);
+		m_uniforms.look = glm::vec4(m_settings.isShowWave, m_settings.isShowSky, m_settings.isShowDayNight, 0.0f);
 	}
 
 	// 보이는 타일까지의 거리에 맞춰 가까운 면과 먼 면을 정한다
@@ -801,7 +837,6 @@ namespace World
 		if (!isShadow) {
 			program.Set("u_heights", 0);
 			program.Set("u_normals", 1);
-			program.Set("u_image", 2);
 			program.Set("u_shadowMap", 3);
 		}
 		for (const DrawNode& node : nodes) {
@@ -824,12 +859,8 @@ namespace World
 				glActiveTexture(GL_TEXTURE1);
 				glBindTexture(GL_TEXTURE_2D, terrain ? terrain->normals : m_seaNormals);
 				// 이 타일의 그림이 아직 없으면 받아 둔 상위 타일의 해당 부분을 사용
-				glm::vec4 imageRect(0.0f, 0.0f, 1.0f, 1.0f);
-				GLuint texture = m_settings.isShowMap ? FindImage(node.key, imageRect) : 0;
-				glActiveTexture(GL_TEXTURE2);
-				glBindTexture(GL_TEXTURE_2D, texture ? texture : m_whiteTexture);
-				program.Set("u_imageRect", imageRect);
-				program.Set("u_hasImage", texture ? 1.0f : 0.0f);
+				ImagePart parts[kMaxImages];
+				SetImages(program, parts, FindImages(node.key, parts));
 				// 물결 무늬는 줌 15 타일 하나에 꼭 맞게 되풀이되므로 줌이 달라도 이어짐
 				const int32_t deeper = (std::max)(node.key.z - 15, 0);
 				const int32_t mask   = (1 << deeper) - 1;
@@ -844,31 +875,113 @@ namespace World
 		}
 	}
 
-	// 고른 지도 그림을 쓰기 시작하는 줌. 지구를 높은 곳에서 볼 때는 화면 전체를 전 세계 그림 하나로 그림
-	int32_t WorldScene::GetStyleMinZoom() const
+	// 켜 둔 지도 그림을 위에 놓인 것부터 모음. 지구를 높은 곳에서 볼 때는 화면 전체를 전 세계 그림만으로 그림
+	void WorldScene::UpdateShownImages()
 	{
-		return m_frame.m_isGlobe && !m_worldFile.empty() && m_camera.m_height > 500000.0 ? kImageMaxZoom + 1 : 6;
+		m_shownImages.clear();
+		const std::vector<MapLayer>& layers = m_settings.layers.GetAll();
+		bool hasWorldwide = false;
+		for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+			const ImageSource* source = layer->kind == LayerKind::Image && layer->isShown && layer->opacity > 0.0f ? GetImageSource(layer->source) : nullptr;
+			if (!source || (source->IsFile() && m_worldFile.empty())) continue;
+			hasWorldwide |= source->IsWorldwide() && !source->isTransparent && layer->opacity >= 1.0f; // 바탕이 될 수 있는 그림만
+			m_shownImages.push_back({ layer->source, source, layer->opacity });
+		}
+		if (hasWorldwide && m_frame.m_isGlobe && m_camera.m_height > 500000.0)
+			std::erase_if(m_shownImages, [](const ShownImage& shown) { return !shown.source->IsWorldwide(); });
 	}
 
-	// 자신이나 상위 타일 중 받아 둔 그림을 찾는다. rect는 그 그림에서 이 타일이 차지하는 부분. 없으면 0
-	GLuint WorldScene::FindImage(const TileKey& node, glm::vec4& rect)
+	// 없는 그림을 요청. 받지 못했던 그림은 60초 뒤에 다시 요청
+	void WorldScene::RequestImages(const TileKey& node, float priority)
 	{
-		const int32_t styleMinZoom = GetStyleMinZoom();
-		for (TileKey key = node; key.z >= 0; key = key.GetParent()) {
-			for (MapStyle style : { m_settings.mapStyle, MapStyle::World }) {
-				if (style != MapStyle::World && (key.z < styleMinZoom || !IsVWorldArea(key))) continue;
-				if (style == MapStyle::World && key.z > kWorldImageMaxZoom) continue;
-				key.layer = static_cast<int32_t>(style);
-				auto image = m_images.find(key.GetId());
-				if (image == m_images.end() || !image->second.texture) continue;
-				image->second.used = m_frameNumber;
-				int32_t zoomDifference = node.z - key.z;
-				float size = std::ldexp(1.0f, -zoomDifference);
-				rect = glm::vec4((node.x - (key.x << zoomDifference)) * size, (node.y - (key.y << zoomDifference)) * size, size, size);
-				return image->second.texture;
-			}
+		const double now = GetNow();
+		bool isCovered = false; // 위에 놓인 불투명한 그림에 가리는지
+		for (const ShownImage& shown : m_shownImages) {
+			TileKey key = node;
+			key.layer = shown.number;
+			if (!shown.source->HasTile(key) || (isCovered && !shown.source->IsFile())) continue; // 가려서 안 보이는 그림은 인터넷에서 받지 않음
+			auto entry = m_images.find(key.GetId());
+			const bool isMissing = entry != m_images.end() && !entry->second.texture; // 서버에 없거나 받지 못한 그림
+			isCovered |= !shown.source->isTransparent && shown.opacity >= 1.0f && !isMissing;
+			if (entry == m_images.end()) { m_imageRequests.push_back({ key, priority }); continue; }
+			entry->second.used = m_frameNumber;
+			if (entry->second.failedAt < 0.0) continue;
+			if (now - entry->second.failedAt > 60.0) { m_images.erase(entry); m_imageRequests.push_back({ key, priority + 10.0f }); }
+			else if (m_retryAt < 0.0 || entry->second.failedAt + 61.0 < m_retryAt) m_retryAt = entry->second.failedAt + 61.0;
 		}
-		return 0;
+	}
+
+	// 자신이나 상위 타일 중 받아 둔 그림을 찾는다. 없으면 texture가 0
+	WorldScene::ImagePart WorldScene::FindImage(const TileKey& node, const ShownImage& shown)
+	{
+		TileKey key = node;
+		for (key.layer = shown.number; key.z >= 0; key = key.GetParent()) {
+			auto image = m_images.find(key.GetId());
+			if (image == m_images.end() || !image->second.texture) continue;
+			image->second.used = m_frameNumber;
+			int32_t zoomDifference = node.z - key.z;
+			float size = std::ldexp(1.0f, -zoomDifference);
+			const glm::vec4 rect((node.x - (key.x << zoomDifference)) * size, (node.y - (key.y << zoomDifference)) * size, size, size);
+			return { image->second.texture, rect, shown.opacity, key.z };
+		}
+		return { 0, glm::vec4(0.0f), 0.0f, -1 };
+	}
+
+	// 범위 밖이거나 서버가 없다고 답한 그림. 아직 받는 중이거나 받지 못한 것은 false
+	bool WorldScene::HasNoImage(const TileKey& node, const ShownImage& shown, int32_t zoom) const
+	{
+		TileKey key = node;
+		while (key.z > zoom) key = key.GetParent();
+		key.layer = shown.number;
+		if (!shown.source->HasTile(key)) return true;
+		auto image = m_images.find(key.GetId());
+		return image != m_images.end() && !image->second.texture && image->second.failedAt < 0.0;
+	}
+
+	// 위에서부터 모으다가 아래를 다 가리는 그림을 만나면 멈춤. 자리가 모자라면 마지막 자리에는 가리는 그림을 넣음. 모은 수를 돌려줌
+	int32_t WorldScene::FindImages(const TileKey& node, ImagePart (&parts)[kMaxImages])
+	{
+		int32_t count = 0;
+		for (size_t i = 0; i < m_shownImages.size(); i++) {
+			const ShownImage& shown = m_shownImages[i];
+			const ImagePart   part  = FindImage(node, shown);
+			if (!part.texture) continue;
+			if (!shown.source->isTransparent && part.zoom < node.z) {
+				// 상위 그림을 늘려 쓰는 곳인데 아래 레이어에 더 자세한 그림이 있고 이 레이어에는 원래 없으면 아래 것을 보임
+				bool isWorse = false;
+				for (size_t j = i + 1; j < m_shownImages.size() && !isWorse; j++) {
+					const ImagePart lower = FindImage(node, m_shownImages[j]);
+					isWorse = !m_shownImages[j].source->isTransparent && lower.texture && lower.zoom > part.zoom && HasNoImage(node, shown, lower.zoom);
+				}
+				if (isWorse) continue;
+			}
+			const bool isCovering = !shown.source->isTransparent && shown.opacity >= 1.0f;
+			if (count < kMaxImages) parts[count++] = part;
+			else if (isCovering) parts[kMaxImages - 1] = part;
+			if (isCovering) break;
+		}
+		return count;
+	}
+
+	// parts는 위에 놓인 것부터, 셰이더에는 아래에 깔리는 것부터 넣음. 텍스처 단위 2, 5, 6, 7을 씀 (3 그림자 맵, 4 건물 색)
+	void WorldScene::SetImages(Program& program, const ImagePart* parts, int32_t count)
+	{
+		constexpr int32_t units[kMaxImages] = { 2, 5, 6, 7 };
+		const char* names[kMaxImages] = { "u_image0", "u_image1", "u_image2", "u_image3" };
+		glm::vec4 rects[kMaxImages] = {};
+		glm::vec4 opacities(0.0f);
+		for (int32_t i = 0; i < kMaxImages; i++) {
+			program.Set(names[i], units[i]); // 안 쓰는 것도 자료형이 다른 그림과 같은 단위를 가리키지 않게 함
+			if (i >= count) continue;
+			const ImagePart& part = parts[count - 1 - i];
+			glActiveTexture(GL_TEXTURE0 + units[i]);
+			glBindTexture(GL_TEXTURE_2D, part.texture);
+			rects[i]     = part.rect;
+			opacities[i] = part.opacity;
+		}
+		program.Set("u_imageRects", rects, kMaxImages);
+		program.Set("u_opacities", opacities);
+		program.Set("u_imageCount", count);
 	}
 
 	// 받지 못한 그림을 다시 받을 때가 됐는지
@@ -886,6 +999,7 @@ namespace World
 			Pole& pole = m_poles[index];
 			pole.heights.resize((columns + 1) * (rows + 1));
 			memcpy(pole.heights.data(), raw.data(), raw.size());
+			if (m_isFlat) for (float& height : pole.heights) height = FlattenHeight(height);
 			const double sign = index == 0 ? 1.0 : -1.0;              // 북극 1, 남극 -1
 			const double edge = Geo::TileToLonLat({ 0.0, 0.0 }, 0).y; // 타일이 끝나는 위도
 			WorldFrame globe;
@@ -960,6 +1074,16 @@ namespace World
 		}
 	}
 
+	void WorldScene::ReleasePoles()
+	{
+		for (Pole& pole : m_poles) {
+			glDeleteVertexArrays(1, &pole.vao);
+			glDeleteBuffers(2, pole.buffers);
+			glDeleteTextures(1, &pole.texture);
+			pole = Pole();
+		}
+	}
+
 	// 극지방의 높이. 가장 가까운 격자점의 값
 	float WorldScene::GetPoleHeight(double longitude, double latitude) const
 	{
@@ -974,18 +1098,18 @@ namespace World
 	// 보이는 극지방을 그린다
 	void WorldScene::DrawPoles()
 	{
+		ImagePart part{ 0, glm::vec4(0.0f), 0.0f, 0 }; // 전 세계 사진 레이어의 투명도를 따름
+		for (const ShownImage& shown : m_shownImages) if (shown.source->IsFile()) part.opacity = shown.opacity;
 		for (Pole& pole : m_poles) {
 			if (!pole.isVisible) continue;
 			m_poleProgram.Use();
 			m_poleProgram.Set("u_origin", glm::vec3(pole.center - m_camera.m_eye));
 			m_poleProgram.Set("u_normals", 1);
-			m_poleProgram.Set("u_image", 2);
 			m_poleProgram.Set("u_shadowMap", 3);
-			m_poleProgram.Set("u_hasImage", m_settings.isShowMap && pole.texture ? 1.0f : 0.0f);
+			part.texture = pole.texture;
+			SetImages(m_poleProgram, &part, pole.texture && part.opacity > 0.0f ? 1 : 0);
 			glActiveTexture(GL_TEXTURE1);
 			glBindTexture(GL_TEXTURE_2D, m_seaNormals);
-			glActiveTexture(GL_TEXTURE2);
-			glBindTexture(GL_TEXTURE_2D, pole.texture ? pole.texture : m_whiteTexture);
 			glBindVertexArray(pole.vao);
 			glDrawElements(GL_TRIANGLES, pole.indexCount, GL_UNSIGNED_SHORT, nullptr);
 			PerfStats::Get().AddDraw(GL_TRIANGLES, pole.indexCount);
@@ -1045,7 +1169,7 @@ namespace World
 	// 고른 건물을 덮는 반투명 면과 모서리 선을 그린다
 	void WorldScene::DrawSelection()
 	{
-		if (!m_selectTriangles || !m_settings.isShowBuilding) return;
+		if (!m_selectTriangles || !m_settings.layers.IsKindShown(LayerKind::Building)) return;
 		// 범례로 숨긴 건물이면 상자도 숨김. 그 타일이 지금 화면에 없어도 알 수 있게 이 건물의 속성만 따로 읽어 둠
 		if (m_styles.NeedFacts() && m_factsReader && m_selectedFacts.empty()) m_selectedFacts = m_factsReader({ m_selected.building });
 		if (m_styles.GetStyle(m_selected.building, m_selectedFacts.empty() ? nullptr : m_selectedFacts.data()).a == BuildingStyles::kHidden) return;
@@ -1125,7 +1249,7 @@ namespace World
 	{
 		const float radius = 14.0f;   // 어둡게 하는 둘레 (m)
 		const float range  = 3500.0f; // 이보다 먼 곳은 계산하지 않음 (m)
-		if (!m_settings.isShowAmbient || !m_settings.isShowShadow || m_nearest > range) return;
+		if (!m_settings.isShowAmbient || m_nearest > range) return;
 		// MSAA 깊이를 셰이더가 읽을 수 있는 그림으로 복사
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneTarget);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_depthTarget);
@@ -1193,6 +1317,7 @@ namespace World
 		m_imageRequests.clear();
 		m_factsRequests.clear();
 		m_drawnStyles = m_styles.GetRevision();
+		UpdateShownImages();
 		SelectTerrain(m_viewVolume, m_visibleTerrain, true);
 		SelectBuildings(m_viewVolume, m_visibleBuildings, true);
 		m_terrainQueue.SetRequests(m_terrainRequests);

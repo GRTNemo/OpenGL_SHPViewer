@@ -11,17 +11,24 @@
 namespace World
 {
 	constexpr int32_t kCascadeCount = 3; // 그림자 맵 단계 수
+	constexpr int32_t kMaxImages    = 4; // 한 곳에 겹쳐 그릴 수 있는 지도 그림 수. terrain.vert, terrain.frag와 같은 값
 
 	// 화면 설정. 바꾼 뒤 WorldScene::ApplySettings를 부름
 	struct WorldSettings
 	{
 		bool       isGlobe        = false;             // true면 둥근 지구, false면 평면 지도
-		MapStyle   mapStyle       = MapStyle::Base;    // 지도 그림 종류
-		bool       isShowMap      = true;              // 지도 그림
-		bool       isShowBuilding = true;              // 건물
+		MapLayers  layers         = MapLayers::MakeDefault(); // 겹쳐 그리는 지도 그림과 건물
+
+		// 실제 지구처럼 보이게 하는 것들. 콘텐츠에 필요 없으면 하나씩 끔
+		bool       isShowRelief   = true;              // 땅의 높낮이. 끄면 걷기·물리·높이 재기도 평평한 땅으로 계산 (물리를 시작하기 전에 바꿔야 함)
+		bool       isShowWave     = true;              // 바다의 물결과 반사
+		bool       isShowSky      = true;              // 하늘, 해, 우주에서 보이는 공기 띠. 끄면 background로 칠함
+		bool       isShowDayNight = true;              // 시각과 날짜에 따른 밝기. 끄면 늘 낮
 		bool       isShowShadow   = true;              // 그림자
+		bool       isShowAmbient  = true;              // 건물 사이 구석을 어둡게
 		bool       isShowFog      = true;              // 먼 곳을 뿌옇게
-		bool       isShowAmbient  = true;              // 건물 사이 구석을 어둡게 (그림자를 켰을 때만)
+		glm::vec3  background{ 0.80f, 0.86f, 0.92f };  // 하늘을 껐을 때의 바탕색
+
 		double     hour           = 14.0;              // 한국 시각
 		int32_t    dayOfYear      = 266;               // 9월 23일
 		int32_t    samples        = 4;                 // MSAA
@@ -30,6 +37,8 @@ namespace World
 		int32_t    maxZoom        = 19;                // 이보다 자세한 타일은 읽지 않음
 		double     minClearance   = 2.0;               // 카메라가 땅에서 떨어져 있을 최소 높이 (m)
 
+		void ShowEarth(bool isShown); // 위의 지구 표현을 한 번에 켜고 끔
+
 		bool IsInArea(const TileKey& key) const // 타일이 그릴 범위와 겹치는지
 		{
 			glm::dvec2 northWest = Geo::TileToLonLat({ key.x * 1.0, key.y * 1.0 }, key.z);
@@ -37,6 +46,27 @@ namespace World
 			return southEast.x > area.x && northWest.x < area.z && northWest.y > area.y && southEast.y < area.w;
 		}
 	};
+
+	// 실제 지구처럼 보이게 하는 것 하나. 화면의 목록과 검사 명령이 이 표를 함께 씀
+	struct EarthFeature
+	{
+		const char*    id;      // 바뀌지 않는 이름
+		const wchar_t* name;    // 화면에 보이는 이름
+		bool WorldSettings::* isShown;
+	};
+	inline constexpr EarthFeature kEarthFeatures[] = {
+		{ "relief",   L"땅의 높낮이",     &WorldSettings::isShowRelief },
+		{ "wave",     L"바다 물결과 반사", &WorldSettings::isShowWave },
+		{ "sky",      L"하늘과 해",       &WorldSettings::isShowSky },
+		{ "daynight", L"낮과 밤",         &WorldSettings::isShowDayNight },
+		{ "shadow",   L"그림자",          &WorldSettings::isShowShadow },
+		{ "ambient",  L"구석 그늘",       &WorldSettings::isShowAmbient },
+		{ "fog",      L"안개",            &WorldSettings::isShowFog },
+	};
+	inline void WorldSettings::ShowEarth(bool isShown)
+	{
+		for (const EarthFeature& feature : kEarthFeatures) this->*feature.isShown = isShown;
+	}
 
 	// 모든 셰이더가 함께 쓰는 값 (std140 유니폼 버퍼). 위치는 모두 카메라 기준
 	struct FrameUniforms
@@ -54,6 +84,7 @@ namespace World
 		glm::vec4 zenithColor;             // 머리 위 하늘 색, w: 카메라 높이
 		glm::vec4 up;                      // 카메라 위치의 위쪽, w: 시간(초)
 		glm::vec4 earthCenter;             // 지구일 때 지구 중심, w: 반지름 (평면이면 0)
+		glm::vec4 look;                    // 켠 것은 1: x 물결, y 하늘, z 낮과 밤
 	};
 
 	// 광선이 맞은 지형이나 건물
@@ -88,7 +119,7 @@ namespace World
 		WorldFrame&    GetFrame()    { return m_frame; }        // 평면·지구 좌표계
 		WorldSettings& GetSettings() { return m_settings; }
 		Objects&       GetItems()    { return m_objects; }      // 콘텐츠가 올린 물체·선·글자
-		HeightReader&  GetHeights()  { return m_heights; }      // 화면과 상관없는 정확한 땅 높이
+		HeightReader&  GetHeights();                            // 화면과 상관없는 정확한 땅 높이
 		bool IsBeyondHorizon(const glm::dvec3& world) const;    // 지구에 가려 안 보이는지
 		void ApplySettings();                                   // 설정을 바꾼 뒤 호출
 		void ReturnToKorea(); // 카메라가 평면 지도에 없는 곳에 있으면 한국으로 옮김
@@ -102,7 +133,8 @@ namespace World
 		const std::string& GetTileFile() const { return m_tileFile; }
 		void ReloadBuildings();                                 // 타일 파일의 건물이 바뀌었을 때 다시 읽음
 		const std::string& GetWorldFile() const { return m_worldFile; }
-		std::wstring GetImageError() const { return m_downloads ? m_downloads->GetError() : L""; } // 지도 그림을 받지 못하는 이유. 없으면 빈 글
+		std::wstring GetImageError() const;                     // 켜 둔 지도 그림을 받지 못하는 이유. 없으면 빈 글
+		std::wstring GetCredits() const;                        // 켜 둔 지도 그림의 출처를 쉼표로 이은 글
 
 	private:
 		// 읽어 둔 타일. used는 마지막으로 쓴 프레임 번호
@@ -132,6 +164,19 @@ namespace World
 			int64_t  bytes    = 0;    // GPU 메모리 크기 (밉맵 포함)
 			uint64_t used     = 0;
 			double   failedAt = -1.0; // 받지 못한 시각(초). 음수면 실패하지 않음
+		};
+		struct ShownImage // 이번 프레임에 쓰는 지도 그림 레이어
+		{
+			int32_t            number;  // TileKey.layer
+			const ImageSource* source;
+			float              opacity;
+		};
+		struct ImagePart // 타일 하나에 입힐 그림 한 장
+		{
+			GLuint    texture;
+			glm::vec4 rect;    // 그림에서 이 타일이 차지하는 부분 (왼쪽, 위, 너비, 높이)
+			float     opacity;
+			int32_t   zoom;    // 그림의 줌. 작을수록 흐림
 		};
 		struct NodeInfo // 계산해 둔 타일 모양
 		{
@@ -171,8 +216,14 @@ namespace World
 		bool IsNodeVisible(const TileKey& key, const TilePatch& patch, float minHeight, float maxHeight, const CullVolume& volume,
 			float& distance, float widen = 1.0f) const; // 보이면 true. widen: 타일 밖으로 나온 건물까지 넣도록 옆으로 넓힘
 		bool IsRetryTime() const;                            // 받지 못한 그림을 다시 받을 때가 됐는지
-		GLuint FindImage(const TileKey& key, glm::vec4& rect); // 이 타일에 입힐 그림. 없으면 상위 타일의 해당 부분
-		int32_t GetStyleMinZoom() const; // 고른 지도 그림을 쓰기 시작하는 줌
+		void UpdateShownImages();                            // 켜 둔 레이어에서 이번 프레임에 쓸 지도 그림을 고름
+		ImagePart FindImage(const TileKey& node, const ShownImage& shown); // 이 타일에 입힐 그림. 없으면 상위 타일의 해당 부분
+		bool HasNoImage(const TileKey& node, const ShownImage& shown, int32_t zoom) const; // 이 타일이 있는 곳에 그 줌의 그림이 원래 없는지
+		int32_t FindImages(const TileKey& node, ImagePart (&parts)[kMaxImages]);         // 이 타일에 겹쳐 입힐 그림들 (위에 놓인 것부터)
+		void SetImages(Program& program, const ImagePart* parts, int32_t count);         // 그림들을 셰이더에 연결
+		void RequestImages(const TileKey& node, float priority); // 이 타일에 필요한 그림 요청
+		void ReloadTerrain();  // 지형 타일을 모두 버리고 다시 읽음
+		void ReleasePoles();
 		void CreatePoles();
 		void DrawPoles();
 		void SelectTerrain(const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);   // isRequesting: 없는 타일을 요청할지
@@ -198,6 +249,8 @@ namespace World
 		std::string   m_tileFile;         // 우리나라 타일
 		std::string   m_worldFile;        // 전 세계 타일 (없으면 빈 글자)
 		std::wstring  m_apiKey;           // 브이월드 인증키
+		bool     m_isFlat          = false;   // 지금 읽어 둔 지형과 건물이 높낮이를 없앤 것인지
+		bool     m_isHeightsFlat   = false;   // m_heights가 높낮이를 없앤 것인지
 		bool     m_isReady         = false;   // Initialize가 끝났는지
 		bool     m_isIdle          = false;   // 요청할 타일이 없는지
 		bool     m_needRedraw      = true;
@@ -232,6 +285,7 @@ namespace World
 		int64_t m_imageBytes    = 0; // m_images가 쓰는 GPU 메모리
 
 		// 이번 프레임에 그릴 타일
+		std::vector<ShownImage> m_shownImages; // 위에 놓인 것부터
 		std::vector<DrawNode> m_visibleTerrain;
 		std::vector<DrawNode> m_visibleBuildings;
 		std::vector<DrawNode> m_shadowTerrain[kCascadeCount];

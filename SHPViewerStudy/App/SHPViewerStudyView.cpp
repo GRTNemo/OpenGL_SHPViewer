@@ -132,6 +132,7 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		if (m_world.Initialize(tileFile, AppConfig::Get("WorldFile", L"TileData\\world.tiles"), AppConfig::GetVWorldKey(), AppConfig::Get("ShpFolder"))) {
 			// 클릭은 콘텐츠, 재는 도구 차례로 쓰고 둘 다 쓰지 않으면 건물 정보 표시
 			m_world.m_onClick = [this](const World::PickResult& pick) { if (!m_content.OnClick(pick) && !m_measure.OnClick(pick)) ShowPickedInfo(pick); };
+			AddConfigLayers();
 			m_panelLeft.SelectTab(3); // 3D 지도 탭
 			SetWorldMode(true);
 		}
@@ -204,7 +205,28 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 		OnWorldControl(id, value);
 		if (id != CWorldPage::Hour && id != CWorldPage::Date) SetFocus(); // 슬라이더는 이어서 움직일 수 있게 초점을 둠
 	};
-	callback.contentCallbacks.onStart  = [this](int32_t index) { StartContent(index); SetFocus(); };
+	callback.worldCallbacks.onLayerShow = [this](int32_t index, bool isShown, bool isTogether) {
+		World::MapLayers& layers = m_world.GetScene().GetSettings().layers;
+		const std::string id = GetLayerId(index);
+		if (isShown && !isTogether) layers.Choose(id);
+		else layers.Show(id, isShown);
+		m_world.GetScene().ApplySettings();
+		UpdateWorldPage();
+		SetFocus();
+	};
+	callback.worldCallbacks.onLayerMove = [this](int32_t index, int32_t steps) {
+		m_world.GetScene().GetSettings().layers.Move(GetLayerId(index), steps);
+		m_world.GetScene().ApplySettings();
+		UpdateWorldPage();
+		SetFocus();
+	};
+	callback.worldCallbacks.onLayerOpacity = [this](int32_t index, int32_t percent) {
+		m_world.GetScene().GetSettings().layers.SetOpacity(GetLayerId(index), percent / 100.0f);
+		m_world.GetScene().ApplySettings();
+		UpdateWorldPage();
+	};
+	callback.worldCallbacks.onEarthShow = [this](int32_t index, bool isShown) { ShowEarth(index, isShown); SetFocus(); };
+	callback.contentCallbacks.onStart  = [this](int32_t index, const std::vector<int32_t>& choices) { StartContent(index, choices); SetFocus(); };
 	callback.contentCallbacks.onStop   = [this] { StartContent(-1); SetFocus(); };
 	callback.contentCallbacks.onButton = [this](int32_t index) { m_content.OnButton(index); SetFocus(); };
 
@@ -221,9 +243,16 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 	m_content.m_onButtons = [this](const std::vector<std::wstring>& names) { m_panelLeft.m_pageContent.SetButtons(names); };
 
 	// 콘텐츠 목록 채우기
-	std::vector<std::wstring> contentNames;
-	for (const ContentInfo& info : GetContentList()) contentNames.push_back(info.name);
-	m_panelLeft.m_pageContent.SetList(contentNames);
+	std::vector<CContentPage::Row> contentRows;
+	for (const ContentInfo& info : GetContentList()) {
+		CContentPage::Row row{ info.name };
+		for (const ContentOption& option : info.options) {
+			row.options.push_back({ {}, option.choice });
+			for (const std::wstring& choice : option.choices) row.options.back().choices.push_back(option.name + L": " + choice);
+		}
+		contentRows.push_back(std::move(row));
+	}
+	m_panelLeft.m_pageContent.SetList(std::move(contentRows));
 
 	callback.onWorldMode = [this](bool value) { SetWorldMode(value); SetFocus(); };
 	m_panelLeft.SetCallbacks(callback);
@@ -837,13 +866,17 @@ void CSHPViewerStudyView::UpdateWorldPage()
 {
 	const World::WorldSettings& settings = m_world.GetScene().GetSettings();
 	CWorldPage& page = m_panelLeft.m_pageWorld;
-	page.SetValue(CWorldPage::Satellite,    settings.mapStyle == World::MapStyle::Satellite);
-	page.SetValue(CWorldPage::ShowMap,      settings.isShowMap);
-	page.SetValue(CWorldPage::ShowBuilding, settings.isShowBuilding);
-	page.SetValue(CWorldPage::ShowShadow,   settings.isShowShadow);
-	page.SetValue(CWorldPage::Globe,        settings.isGlobe);
-	page.SetValue(CWorldPage::Hour,         static_cast<int32_t>(std::lround(settings.hour * 6.0)));
-	page.SetValue(CWorldPage::Date,         settings.dayOfYear);
+	page.SetValue(CWorldPage::Globe, settings.isGlobe);
+	page.SetValue(CWorldPage::Hour,  static_cast<int32_t>(std::lround(settings.hour * 6.0)));
+	page.SetValue(CWorldPage::Date,  settings.dayOfYear);
+
+	// 레이어(위에 놓인 것부터)와 지구 표현
+	std::vector<CWorldPage::ListRow> layerRows, earthRows;
+	for (auto layer = settings.layers.GetAll().rbegin(); layer != settings.layers.GetAll().rend(); ++layer)
+		layerRows.push_back({ layer->name, layer->isShown, layer->kind == World::LayerKind::Image ? static_cast<int32_t>(std::lround(layer->opacity * 100.0f)) : -1 });
+	for (const World::EarthFeature& feature : World::kEarthFeatures) earthRows.push_back({ feature.name, settings.*feature.isShown, -1 });
+	page.SetLayers(std::move(layerRows));
+	page.SetEarth(std::move(earthRows));
 
 	// 건물 색칠과 범례. 높이로 칠할 때 마지막 등급은 빗금으로 표시
 	const World::BuildingStyles& styles = m_world.GetScene().GetStyles();
@@ -864,14 +897,10 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 	if (!m_world.IsReady()) return;
 	World::WorldSettings& settings = m_world.GetScene().GetSettings();
 	switch (id) {
-	case CWorldPage::Satellite:    settings.mapStyle       = value ? World::MapStyle::Satellite : World::MapStyle::Base; break;
-	case CWorldPage::ShowMap:      settings.isShowMap      = value != 0; break;
-	case CWorldPage::ShowBuilding: settings.isShowBuilding = value != 0; break;
-	case CWorldPage::ShowShadow:   settings.isShowShadow   = value != 0; break;
-	case CWorldPage::Globe:        settings.isGlobe        = value != 0; break;
-	case CWorldPage::Hour:         settings.hour           = value / 6.0; break;
-	case CWorldPage::Date:         settings.dayOfYear      = value; m_measure.OnDateChanged(); break;
-	case CWorldPage::Rebuild:      StartRebuild(); return;
+	case CWorldPage::Globe:   settings.isGlobe   = value != 0; break;
+	case CWorldPage::Hour:    settings.hour      = value / 6.0; break;
+	case CWorldPage::Date:    settings.dayOfYear = value; m_measure.OnDateChanged(); break;
+	case CWorldPage::Rebuild: StartRebuild(); return;
 	case CWorldPage::Field:
 		m_world.GetScene().GetStyles().SetField(static_cast<World::BuildingField>(value));
 		if (m_world.GetScene().GetStyles().NeedFacts() && m_world.GetShpFolder().empty())
@@ -903,6 +932,52 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 		break;
 	}
 	m_world.GetScene().ApplySettings();
+}
+
+// 화면 목록에서 위에서부터 센 레이어의 이름. 없으면 빈 글
+std::string CSHPViewerStudyView::GetLayerId(int32_t index)
+{
+	const std::vector<World::MapLayer>& layers = m_world.GetScene().GetSettings().layers.GetAll();
+	const int32_t count = static_cast<int32_t>(layers.size());
+	return index >= 0 && index < count ? layers[count - 1 - index].id : "";
+}
+
+// 지구 표현을 켜고 끔. index: kEarthFeatures의 번호, -1이면 모두
+void CSHPViewerStudyView::ShowEarth(int32_t index, bool isShown)
+{
+	if (!m_world.IsReady()) return;
+	World::WorldSettings& settings = m_world.GetScene().GetSettings();
+	const bool wasRelief = settings.isShowRelief;
+	if (index < 0) settings.ShowEarth(isShown);
+	else settings.*World::kEarthFeatures[index].isShown = isShown;
+
+	// 땅이 바뀌면 콘텐츠의 물리 계산과 재던 지점이 화면과 어긋남
+	if (settings.isShowRelief != wasRelief) {
+		if (m_content.IsRunning()) {
+			settings.isShowRelief = wasRelief;
+			if (index >= 0) AfxMessageBox(_T("땅의 높낮이는 콘텐츠를 끝낸 뒤에 바꿀 수 있습니다."));
+		}
+		else {
+			m_measure.Start(MeasureTool::Kind::None);
+			ShowPickedInfo({}); // 바꾸기 전 땅의 건물 정보는 닫음
+		}
+	}
+	m_world.GetScene().ApplySettings();
+	UpdateWorldPage();
+}
+
+// config.ini에 적은 지도 그림(ImageLayer1 ~ 9)을 꺼 둔 레이어로 더함
+void CSHPViewerStudyView::AddConfigLayers()
+{
+	World::MapLayers& layers = m_world.GetScene().GetSettings().layers;
+	for (int32_t i = 1; i <= 9; i++) {
+		const std::string  name = "ImageLayer" + std::to_string(i);
+		const std::wstring text = AppConfig::Get(name);
+		if (text.empty()) continue;
+		World::ImageSource source;
+		source.id = "config." + std::to_string(i);
+		if (!World::ReadImageSource(text, source) || !layers.AddImage(source, false)) World::Log("config.ini: " + name + "을 읽지 못함");
+	}
 }
 
 // 편집 화면에서 고쳐 저장한 건물을 3D 지도에 반영한다. 변환은 TileConverter가 따로 실행되어 처리하므로 그동안 지도를 계속 쓸 수 있다
@@ -959,7 +1034,7 @@ void CSHPViewerStudyView::CheckRebuild()
 }
 
 // 고른 콘텐츠를 시작하거나 끝냄. 시작할 때는 재는 도구와 고른 건물을 정리
-void CSHPViewerStudyView::StartContent(int32_t index)
+void CSHPViewerStudyView::StartContent(int32_t index, const std::vector<int32_t>& choices)
 {
 	if (index < 0) m_content.Stop();
 	else if (m_world.IsReady()) {
@@ -967,7 +1042,7 @@ void CSHPViewerStudyView::StartContent(int32_t index)
 		m_panelRight.Show(false);
 		m_world.GetScene().Select({});
 		UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight);
-		m_content.Run(index);
+		m_content.Run(index, choices);
 	}
 	if (m_world.IsReady()) UpdateWorldPage(); // 콘텐츠가 바꾼 설정을 표시
 	m_panelLeft.m_pageContent.SetRunning(m_content.IsRunning());
@@ -985,8 +1060,10 @@ void CSHPViewerStudyView::UpdateWorldInfo(float fps)
 	const World::WorldCamera& camera = m_world.GetScene().GetCamera();
 	CString text;
 	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m, 땅 높이 %.1f m\n왼쪽 끌기 이동, 오른쪽 끌기 회전, 휠 확대\n")
-		_T("자료: 국토지리정보원, 국토교통부, 브이월드, NOAA ETOPO 2022, NASA Blue Marble"),
+		_T("Ctrl을 누르고 켜면 배경 지도를 겹침\n자료: 국토지리정보원, 국토교통부, NOAA ETOPO 2022"),
 		camera.m_longitude, camera.m_latitude, camera.m_height, m_world.GetScene().GetGroundHeight(camera.m_longitude, camera.m_latitude));
+	const std::wstring credits = m_world.GetScene().GetCredits();
+	if (!credits.empty()) text += CString(_T(", ")) + credits.c_str();
 	const std::wstring imageError = m_world.GetScene().GetImageError();
 	if (!imageError.empty()) text = _T("지도 그림을 받지 못함: ") + CString(imageError.c_str()) + _T("\n") + text;
 	m_panelLeft.m_pageWorld.SetInfo(text);
@@ -1057,16 +1134,37 @@ void CSHPViewerStudyView::StartInspect()
 		// 3D 지도
 		if (m_isWorldMode) {
 			World::WorldSettings& settings = m_world.GetScene().GetSettings();
-			if (values[0] == "map")       settings.isShowMap      = isOn;
-			if (values[0] == "building")  settings.isShowBuilding = isOn;
-			if (values[0] == "shadow")    settings.isShowShadow   = isOn;
-			if (values[0] == "ambient")   settings.isShowAmbient  = isOn;
-			if (values[0] == "fog")       settings.isShowFog      = isOn;
-			if (values[0] == "satellite") settings.mapStyle       = isOn ? World::MapStyle::Satellite : World::MapStyle::Base;
+			World::MapLayers& layers = settings.layers;
+			if (values[0] == "map" && !isOn) layers.ShowKind(World::LayerKind::Image, false);
+			if (values[0] == "map" && isOn)  { layers.Show("world.photo", true); layers.Choose("vworld.base"); }
+			if (values[0] == "building")  layers.ShowKind(World::LayerKind::Building, isOn);
+			if (values[0] == "satellite") layers.Choose(isOn ? "vworld.satellite" : "vworld.base");
+			if (values.size() >= 3) { // 레이어 이름과 값
+				if (values[0] == "layer")   layers.Show(values[1], values[2] == "1");
+				if (values[0] == "add") {                                                       // config.ini의 ImageLayer와 같은 글 (빈칸 없이)
+					World::ImageSource source;
+					source.id = values[1];
+					const bool isAdded = World::ReadImageSource(std::wstring(CA2W(values[2].c_str(), CP_UTF8)), source) && layers.AddImage(source);
+					World::Log("layer: " + values[1] + (isAdded ? " 더함" : " 더하지 못함"));
+				}
+				if (values[0] == "opacity") layers.SetOpacity(values[1], std::stof(values[2])); // 0~1
+				if (values[0] == "move")    layers.Move(values[1], std::stoi(values[2]));       // 양수면 위로
+			}
+			for (int32_t i = 0; i < static_cast<int32_t>(std::size(World::kEarthFeatures)); i++) // relief, wave, sky, daynight, shadow, ambient, fog
+				if (values[0] == World::kEarthFeatures[i].id) ShowEarth(i, isOn);
+			if (values[0] == "earth")     ShowEarth(-1, isOn); // 지구 표현 모두
+			if (values[0] == "section")   m_panelLeft.m_pageWorld.SelectSection(static_cast<CWorldPage::Control>(CWorldPage::LayerSection + std::stoi(values[1]))); // 0 레이어, 1 지구 표현, 2 건물 색
 			if (values[0] == "globe")     settings.isGlobe        = isOn;
 			if (values[0] == "hour")      settings.hour           = std::stod(values[1]);
 			if (values[0] == "samples")   settings.samples        = std::stoi(values[1]);
-			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
+			if (values[0] == "content") { // 콘텐츠 번호나 이름, 이어서 설정마다 고른 번호. -1이면 끝내기
+				const bool isNumber = std::isdigit(static_cast<unsigned char>(values[1][0])) || values[1][0] == '-';
+				std::vector<int32_t> choices;
+				for (size_t i = 2; i < values.size(); i++) choices.push_back(std::stoi(values[i]));
+				const int32_t index = isNumber ? std::stoi(values[1]) : FindContent(values[1]);
+				if (!isNumber && index < 0) World::Log("content: " + values[1] + "이라는 콘텐츠가 없음");
+				StartContent(index, choices);
+			}
 			if (values[0] == "rebuild") {
 				StartRebuild();
 				if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); }
@@ -1093,7 +1191,7 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "measure")   OnWorldControl(isOn ? CWorldPage::Measure : CWorldPage::Sunlight, values[1] != "0"); // 1 거리, 2 일조, 0 끝내기
 			if (values[0] == "point" && values.size() >= 3) // 화면 위치 -1~1
 				m_measure.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
-			if (values[0] == "window")    SaveWindow(values[1]); // 패널까지 들어간 창 전체를 저장
+			if (values[0] == "window")    { UpdateWorldPage(); SaveWindow(values[1]); } // 패널까지 들어간 창 전체를 저장
 			if (values[0] == "class" && values.size() >= 3) // 범례의 등급 보이기·숨기기
 				OnWorldControl(CWorldPage::Legend, std::stoi(values[1]) * 2 + (values[2] == "1" ? 1 : 0));
 			if ((values[0] == "hide" || values[0] == "paint") && values.size() >= 3) { // 화면 위치의 건물을 숨기거나 빨갛게 칠함

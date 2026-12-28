@@ -33,7 +33,7 @@ namespace World
 	public:
 		static constexpr double kStep = 1.0 / 12.0; // 5분마다 검사 (시간 단위)
 		// 지점을 정하고 둘레 건물의 벽을 모음. 하나씩 숨긴 건물은 없는 것으로 봄
-		void SetPoint(const std::string& tileFile, const glm::dvec3& lonLat, const BuildingStyles& styles);
+		void SetPoint(const std::string& tileFile, const glm::dvec3& lonLat, const BuildingStyles& styles, bool isFlat); // isFlat: 땅의 높낮이를 껐는지
 		SunlightResult Measure(HeightReader& heights, int32_t dayOfYear) const; // 그 날 하루의 일조
 		const glm::dvec3& GetPoint() const { return m_point; }
 		size_t GetWallCount() const { return m_walls.size(); }

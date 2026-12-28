@@ -170,6 +170,9 @@
     <ClInclude Include="Engine\World\GlUtil.h">
       <Filter>Engine\World</Filter>
     </ClInclude>
+    <ClInclude Include="Engine\World\MapLayers.h">
+      <Filter>Engine\World</Filter>
+    </ClInclude>
     <ClInclude Include="Engine\World\TileLoader.h">
       <Filter>Engine\World</Filter>
     </ClInclude>
@@ -353,6 +356,9 @@
       <Filter>Engine\World</Filter>
     </ClCompile>
     <ClCompile Include="Engine\World\GlUtil.cpp">
+      <Filter>Engine\World</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\World\MapLayers.cpp">
       <Filter>Engine\World</Filter>
     </ClCompile>
     <ClCompile Include="Engine\World\TileLoader.cpp">

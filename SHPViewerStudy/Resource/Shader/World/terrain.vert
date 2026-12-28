@@ -2,7 +2,7 @@
 #include "patch.glsl"
 layout(location = 0) in vec3 inputGrid;      // 타일 안 위치(0~1), z: 1이면 틈을 가리는 치마
 uniform vec4  u_heightRect; // 높이 타일 안에서 이 타일이 차지하는 위치(xy)와 크기(zw)
-uniform vec4  u_imageRect;  // 지도 그림 안에서 이 타일이 차지하는 위치와 크기
+uniform vec4  u_imageRects[4]; // 지도 그림마다 이 타일이 차지하는 위치와 크기. 아래에 깔리는 것부터
 uniform vec4  u_waveRect;   // 물결 무늬 안에서 이 타일의 위치(xy)와 크기(z)
 uniform float u_skirt;      // 틈을 가리려고 가장자리를 내리는 길이 (m)
 uniform float u_heightStep; // 높이 저장 단위 (m)
@@ -14,7 +14,7 @@ out vec3 v_position;
 out vec3 v_up;
 out vec3 v_east;
 out vec2 v_heightUv;
-out vec2 v_imageUv;
+out vec2 v_imageUv[4];
 out float v_height;
 out vec2 v_waveUv;
 #endif
@@ -54,7 +54,7 @@ void main()
 	v_up = up;
 	v_east = u_points[5] - u_points[3];
 	v_heightUv = (heightUv * 64.0 + 0.5) / 65.0;
-	v_imageUv = u_imageRect.xy + inputGrid.xy * u_imageRect.zw;
+	for (int i = 0; i < 4; i++) v_imageUv[i] = u_imageRects[i].xy + inputGrid.xy * u_imageRects[i].zw;
 	v_height = height;
 	v_waveUv = u_waveRect.xy + inputGrid.xy * u_waveRect.z;
 	gl_Position = u_viewProjection * vec4(position, 1.0);

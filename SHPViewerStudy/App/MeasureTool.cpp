@@ -52,7 +52,7 @@ bool MeasureTool::OnClick(const World::PickResult& picked)
 	m_skyRadius = std::clamp(glm::length(toCamera) * 0.3, 30.0, 3000.0);
 	CWaitCursor wait;
 	m_sunlight.SetPoint(m_scene.GetTileFile(),
-		frame.ToLonLat(frame.ToWorld(pick.lonLat) + glm::normalize(toCamera) * 0.3), m_scene.GetStyles()); // 누른 면에 묻히지 않게 조금 띄움
+		frame.ToLonLat(frame.ToWorld(pick.lonLat) + glm::normalize(toCamera) * 0.3), m_scene.GetStyles(), !m_scene.GetSettings().isShowRelief); // 누른 면에 묻히지 않게 조금 띄움
 	m_hasSunPoint = true;
 	ShowSunlight();
 	return true;
@@ -62,7 +62,7 @@ bool MeasureTool::OnClick(const World::PickResult& picked)
 void MeasureTool::OnBuildingsChanged()
 {
 	if (!m_hasSunPoint) return;
-	m_sunlight.SetPoint(m_scene.GetTileFile(), glm::dvec3(m_sunlight.GetPoint()), m_scene.GetStyles());
+	m_sunlight.SetPoint(m_scene.GetTileFile(), glm::dvec3(m_sunlight.GetPoint()), m_scene.GetStyles(), !m_scene.GetSettings().isShowRelief);
 	ShowSunlight();
 }
 

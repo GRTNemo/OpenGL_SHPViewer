@@ -165,8 +165,10 @@ public:
 	// 지도를 문제에 맞게 바꾸고 첫 문제를 냄
 	void Start(ContentHost& host) override
 	{
-		host.GetSettings().mapStyle = World::MapStyle::Satellite; // 지명이 보이지 않는 지도
-		host.GetSettings().hour     = 12.0;                       // 그림자 방향으로 너무 쉽게 알 수 없는 시각
+		World::WorldSettings& settings = host.GetSettings();
+		settings.layers.ShowOnlyImages({ "world.photo", "vworld.satellite" }); // 지명이 보이지 않는 지도
+		settings.hour = 12.0;                            // 그림자 방향으로 너무 쉽게 알 수 없는 시각
+		settings.isShowSky = settings.isShowShadow = host.GetOption("sun") == 0;
 		ShowNextQuestion(host);
 	}
 
@@ -186,5 +188,6 @@ public:
 	bool OnClick(ContentHost&, const World::PickResult&) override { return true; } // 건물 정보 창을 열지 않음
 };
 
-static RegisterContent s_register(L"지금 부산은 어느 쪽", L"낯선 곳의 하늘에서 부산이 있는 방향을 맞힙니다.",
-	[] { return std::make_unique<WhichWay>(); });
+static RegisterContent s_register("which-way", L"지금 부산은 어느 쪽", L"낯선 곳의 하늘에서 부산이 있는 방향을 맞힙니다.",
+	[] { return std::make_unique<WhichWay>(); },
+	{ { "sun", L"해와 그림자", { L"보임", L"숨김 (더 어려움)" } } });

@@ -1,0 +1,38 @@
+set layer vworld.hybrid 1
+set satellite 1
+cam a_hybrid 129.10 35.16 1500 45 50 12
+set opacity vworld.satellite 0.5
+set layer vworld.base 1
+cam a_mix 129.10 35.16 1500 45 50 12
+set window w_layer
+set move vworld.base 5
+cam a_move 129.10 35.16 1500 45 50 12
+set map 0
+cam a_nomap 129.10 35.16 1500 45 50 12
+set map 1
+set layer vworld.hybrid 0
+set opacity vworld.satellite 1
+set building 0
+cam a_nobuild 129.163 35.150 300 330 75 9
+set building 1
+set wave 0
+cam b_wave 129.163 35.150 300 330 75 9
+set wave 1
+set sky 0
+cam b_sky 129.163 35.150 300 330 75 9
+set sky 1
+set hour 22
+set daynight 0
+cam b_day 129.163 35.150 300 330 75 9
+set daynight 1
+set hour 14
+set earth 0
+set section 1
+cam b_flat 129.163 35.150 300 330 75 9
+set pick 0.2 -0.2
+set window w_earth
+set earth 1
+set section 2
+cam b_back 129.163 35.150 300 330 75 9
+set window w_style
+set section 0

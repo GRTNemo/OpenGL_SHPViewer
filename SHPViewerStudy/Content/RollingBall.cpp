@@ -71,7 +71,9 @@ public:
 	// 백운대를 위성 사진으로 비추고 물리 계산을 시작
 	void Start(ContentHost& host) override
 	{
-		host.GetSettings().mapStyle = World::MapStyle::Satellite;
+		host.GetSettings().layers.ShowOnlyImages({ "world.photo", "vworld.satellite" });
+		host.GetSettings().isShowRelief = true; // 평평한 땅에서는 공이 구르지 않음
+		m_quality = host.GetOption("quality") == 1 ? PhysicsQuality::Precise : PhysicsQuality::Game;
 		host.SetArea(kLongitude - 0.12, kLatitude - 0.10, kLongitude + 0.12, kLatitude + 0.10); // 산 둘레만 읽음
 		host.FlyAround(kLongitude, kLatitude, 1300.0, 200.0, 62.0, 2.0);
 		StartPhysics(host);
@@ -140,5 +142,6 @@ public:
 	}
 };
 
-static RegisterContent s_register(L"산에서 공 굴리기", L"북한산 꼭대기에서 공을 굴려 실제 지형을 따라 어디까지 가는지 봅니다.",
-	[] { return std::make_unique<RollingBall>(); });
+static RegisterContent s_register("rolling-ball", L"산에서 공 굴리기", L"북한산 꼭대기에서 공을 굴려 실제 지형을 따라 어디까지 가는지 봅니다.",
+	[] { return std::make_unique<RollingBall>(); },
+	{ { "quality", L"계산", { L"빠르게", L"정밀하게" } } });

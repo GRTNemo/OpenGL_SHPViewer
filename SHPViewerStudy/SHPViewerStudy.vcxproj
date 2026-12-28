@@ -247,6 +247,7 @@
     <ClInclude Include="App\MeasureTool.h" />
     <ClInclude Include="Engine\World\WorldScene.h" />
     <ClInclude Include="Engine\World\GlUtil.h" />
+    <ClInclude Include="Engine\World\MapLayers.h" />
     <ClInclude Include="Engine\World\TileLoader.h" />
     <ClInclude Include="Engine\World\WorldCamera.h" />
     <ClInclude Include="Engine\World\WorldFrame.h" />
@@ -315,6 +316,7 @@
     <ClCompile Include="App\MeasureTool.cpp" />
     <ClCompile Include="Engine\World\WorldScene.cpp" />
     <ClCompile Include="Engine\World\GlUtil.cpp" />
+    <ClCompile Include="Engine\World\MapLayers.cpp" />
     <ClCompile Include="Engine\World\TileLoader.cpp" />
     <ClCompile Include="Engine\World\WorldCamera.cpp" />
     <ClCompile Include="Engine\Inspect\InspectRunner.cpp" />

@@ -25,19 +25,32 @@ public:
 	virtual void Stop(ContentHost& host) {}                                                  // 끝낼 때. 물체·물리·카메라 설정은 host가 되돌림
 };
 
+// 시작하기 전에 고르는 설정 하나
+struct ContentOption
+{
+	std::string  id;                   // 코드에서 찾을 때 쓰는 바뀌지 않는 이름
+	std::wstring name;                 // 화면에 보이는 이름
+	std::vector<std::wstring> choices; // 고를 수 있는 것
+	int32_t      choice = 0;           // 처음에 골라 둔 것 (choices의 번호)
+};
+
 // 콘텐츠 목록의 한 줄
 struct ContentInfo
 {
+	std::string  id;                                // 바뀌지 않는 이름
 	std::wstring name;                              // 목록에 보이는 이름
 	std::wstring description;                       // 시작할 때 처음 보여 주는 설명
 	std::function<std::unique_ptr<Content>()> make; // 콘텐츠를 새로 만드는 함수
+	std::vector<ContentOption> options;             // 시작하기 전에 고르는 설정 (최대 4개)
 };
-std::vector<ContentInfo>& GetContentList(); // 등록된 콘텐츠 (이름 순)
+std::vector<ContentInfo>& GetContentList();  // 등록된 콘텐츠 (이름 순)
+int32_t FindContent(const std::string& id); // 목록의 번호. 없으면 -1
 
 // 전역 변수로 하나 만들면 프로그램이 시작될 때 콘텐츠를 목록에 넣음
 struct RegisterContent
 {
-	RegisterContent(const wchar_t* name, const wchar_t* description, std::function<std::unique_ptr<Content>()> make);
+	RegisterContent(const char* id, const wchar_t* name, const wchar_t* description, std::function<std::unique_ptr<Content>()> make,
+		std::vector<ContentOption> options = {});
 };
 
 // 사용자가 카메라를 움직이는 방법
@@ -88,9 +101,10 @@ public:
 	// ---- 왼쪽 패널 ----
 	void SetMessage(const std::wstring& text);
 	void SetButtons(const std::vector<std::wstring>& names); // 최대 5개
+	int32_t GetOption(const std::string& id) const;          // 시작하기 전에 고른 설정 (choices의 번호). 없는 id면 0
 
 	// ---- 프로그램이 부르는 부분 ----
-	bool Run(size_t index); // 목록의 index번째 콘텐츠를 시작
+	bool Run(size_t index, const std::vector<int32_t>& choices = {}); // 목록의 index번째 콘텐츠를 시작. choices: 설정마다 고른 번호. 모자라면 처음 값
 	void Stop(const std::wstring& reason = L""); // 콘텐츠가 스스로 끝낼 때도 부름. reason: 끝난 뒤 왼쪽 패널에 남길 글
 	bool IsRunning() const { return m_content != nullptr; }
 	void Update(double seconds);
@@ -144,6 +158,7 @@ private:
 
 	WorldMode& m_world;                       // 3D 지도 화면
 	std::unique_ptr<Content> m_content;       // 실행 중인 콘텐츠. 없으면 nullptr
+	std::vector<ContentOption> m_options;     // 실행 중인 콘텐츠의 설정. choice는 고른 번호
 	int32_t   m_callDepth       = 0;          // 콘텐츠의 함수가 실행되는 중이면 0보다 큼
 	bool      m_isStopRequested = false;      // 콘텐츠의 함수가 끝나면 콘텐츠를 끝낼지
 	std::wstring m_stopReason;                // 끝낼 때 왼쪽 패널에 남길 글

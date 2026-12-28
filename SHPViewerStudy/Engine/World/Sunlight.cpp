@@ -21,7 +21,7 @@ namespace World
 	}
 
 	// 지점을 정하고 둘레 건물의 벽을 모아 방위별로 나눠 둠
-	void Sunlight::SetPoint(const std::string& tileFile, const glm::dvec3& lonLat, const BuildingStyles& styles)
+	void Sunlight::SetPoint(const std::string& tileFile, const glm::dvec3& lonLat, const BuildingStyles& styles, bool isFlat)
 	{
 		constexpr double range = 2000.0; // 건물을 살펴보는 거리 (m)
 		m_point = lonLat;
@@ -36,6 +36,7 @@ namespace World
 		for (int32_t x = static_cast<int32_t>(std::floor(center.x - reach)); x <= center.x + reach; x++) {
 			BuildingTile tile;
 			if (!ReadBlob(tileFile, TileLayer::Building, { kBuildingMaxZoom, x, y }, bytes) || !DecodeBuildings(bytes.data(), bytes.size(), tile)) continue;
+			if (isFlat) FlattenBuildings(tile);
 			const glm::dvec2 middle(x + 0.5 - center.x, center.y - y - 0.5); // 지점에서 타일 가운데까지 (타일 단위, 북쪽이 +)
 			const double unit = tile.header.range / 32767.0; // 저장된 좌표 1의 길이 (타일 단위)
 			size_t point = 0, ring = 0; // 이 건물의 첫 정점과 첫 고리

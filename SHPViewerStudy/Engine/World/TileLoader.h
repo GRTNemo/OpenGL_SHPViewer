@@ -162,8 +162,16 @@ namespace World
 			return m_requests.erase(request) > 0;
 		}
 		void Cancel(); // 받는 중인 요청을 모두 끊고 더 받지 않음
+		// 서버가 그림 대신 보낸 이유 (인증키가 틀렸거나 하루에 받을 수 있는 양을 넘김). 그림을 받으면 지움
+		void SetError(const std::wstring& text);
+		std::wstring GetError()
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			return m_error;
+		}
 	private:
 		std::mutex m_mutex;
+		std::wstring m_error;                 // 서버가 거절한 이유. 없으면 빈 글
 		std::unordered_set<void*> m_requests; // 받는 중인 요청
 		bool m_isStopped = false;             // Cancel을 부르면 true
 	};

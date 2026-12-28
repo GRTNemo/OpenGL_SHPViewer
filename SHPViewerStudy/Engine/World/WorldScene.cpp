@@ -408,10 +408,11 @@ namespace World
 			Release(entry);
 			m_buildingBytes -= entry.bytes;
 		});
-		if (m_patches.size() > 20000) { // 그릴 목록이 patch를 가리키므로 함께 비움
+		if (m_patches.size() > 20000) { // 그릴 목록이 patch를 가리키므로 함께 비우고, 다시 그려서 채움
 			m_patches.clear();
 			m_visibleTerrain.clear();
 			m_visibleBuildings.clear();
+			ReDraw();
 		}
 	}
 
@@ -761,7 +762,6 @@ namespace World
 				glm::vec4(right.z / halfSize, up.z / halfSize, -sun.z / (top - bottom), 0.0f),
 				glm::vec4(-centerX / halfSize, -centerY / halfSize, top / (top - bottom), 1.0f));
 			Cascade& cascade = m_cascades[i];
-			cascade.radius = halfSize;
 			cascade.render = glm::mat4(glm::vec4(1, 0, 0, 0), glm::vec4(0, 1, 0, 0), glm::vec4(0, 0, 2, 0), glm::vec4(0, 0, -1, 1)) * toBox;
 			m_uniforms.cascade[i] = glm::mat4(glm::vec4(0.5f, 0, 0, 0), glm::vec4(0, 0.5f, 0, 0), glm::vec4(0, 0, 1, 0), glm::vec4(0.5f, 0.5f, 0, 1)) * toBox;
 			m_uniforms.cascadeFar[i]   = split;
@@ -1041,12 +1041,9 @@ namespace World
 	void WorldScene::DrawSelection()
 	{
 		if (!m_selectTriangles || !m_settings.isShowBuilding) return;
-		auto found = m_buildings.find(m_selected.tile.GetId());
-		if (found != m_buildings.end() && !found->second.facts.empty() || !m_styles.NeedFacts()) { // 범례로 숨긴 건물이면 상자도 숨김
-			const BuildingFacts* facts = found != m_buildings.end() && m_selected.buildingIndex < found->second.facts.size()
-				? &found->second.facts[m_selected.buildingIndex] : nullptr;
-			if (m_styles.GetStyle(m_selected.building, facts).a == BuildingStyles::kHidden) return;
-		}
+		// 범례로 숨긴 건물이면 상자도 숨김. 그 타일이 지금 화면에 없어도 알 수 있게 이 건물의 속성만 따로 읽어 둠
+		if (m_styles.NeedFacts() && m_factsReader && m_selectedFacts.empty()) m_selectedFacts = m_factsReader({ m_selected.building });
+		if (m_styles.GetStyle(m_selected.building, m_selectedFacts.empty() ? nullptr : m_selectedFacts.data()).a == BuildingStyles::kHidden) return;
 		m_selectProgram.Use();
 		SetPatch(m_selectProgram, GetPatch(m_selected.tile));
 		m_selectProgram.Set("u_range", 1.0f);
@@ -1194,7 +1191,6 @@ namespace World
 		SelectTerrain(m_viewVolume, m_visibleTerrain, true);
 		SelectBuildings(m_viewVolume, m_visibleBuildings, true);
 		m_terrainQueue.SetRequests(m_terrainRequests);
-		m_buildingQueue.SetRequests(m_buildingRequests);
 		m_imageQueue.SetRequests(m_imageRequests);
 
 		UpdateSun();
@@ -1239,7 +1235,7 @@ namespace World
 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_shadowMap, 0, i);
 				glClear(GL_DEPTH_BUFFER_BIT);
 				SelectTerrain(m_cascades[i].volume, m_shadowTerrain[i], false);
-				SelectBuildings(m_cascades[i].volume, m_shadowBuildings[i], false);
+				SelectBuildings(m_cascades[i].volume, m_shadowBuildings[i], true); // 화면 밖에서 그림자만 드리우는 건물도 읽음
 				m_terrainShadow.Use();
 				m_terrainShadow.Set("u_shadowMatrix", m_cascades[i].render);
 				m_terrainShadow.Set("u_heights", 0);
@@ -1251,13 +1247,18 @@ namespace World
 			}
 			glDisable(GL_POLYGON_OFFSET_FILL);
 		}
-		// 색칠할 속성은 화면 밖에서 그림자만 드리우는 건물도 필요하므로 그림자까지 고른 뒤에 요청
-		std::sort(m_factsRequests.begin(), m_factsRequests.end(), [](const auto& requestA, const auto& requestB) {
-			return requestA.key.GetId() != requestB.key.GetId() ? requestA.key.GetId() < requestB.key.GetId() : requestA.priority < requestB.priority;
-		});
-		m_factsRequests.erase(std::unique(m_factsRequests.begin(), m_factsRequests.end(), [](const auto& requestA, const auto& requestB) {
-			return requestA.key.GetId() == requestB.key.GetId();
-		}), m_factsRequests.end());
+		// 건물과 색칠할 속성은 화면 밖에서 그림자만 드리우는 것도 필요하므로 그림자까지 고른 뒤에 요청. 여러 번 고른 타일은 한 번만
+		auto removeRepeated = [](auto& requests) {
+			std::sort(requests.begin(), requests.end(), [](const auto& requestA, const auto& requestB) {
+				return requestA.key.GetId() != requestB.key.GetId() ? requestA.key.GetId() < requestB.key.GetId() : requestA.priority < requestB.priority;
+			});
+			requests.erase(std::unique(requests.begin(), requests.end(), [](const auto& requestA, const auto& requestB) {
+				return requestA.key.GetId() == requestB.key.GetId();
+			}), requests.end());
+		};
+		removeRepeated(m_buildingRequests);
+		removeRepeated(m_factsRequests);
+		m_buildingQueue.SetRequests(m_buildingRequests);
 		m_factsQueue.SetRequests(m_factsRequests);
 		m_isIdle = m_terrainRequests.empty() && m_buildingRequests.empty() && m_imageRequests.empty() && m_factsRequests.empty();
 
@@ -1474,6 +1475,7 @@ namespace World
 	void WorldScene::Select(const PickResult& pick)
 	{
 		m_selected = pick;
+		m_selectedFacts.clear();
 		m_selectTriangles = m_selectLines = 0;
 		ReDraw();
 		auto found = m_buildings.find(pick.tile.GetId());

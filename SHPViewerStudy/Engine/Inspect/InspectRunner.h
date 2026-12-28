@@ -43,6 +43,7 @@ public:
 	static bool SavePng(const std::filesystem::path& path, int width, int height, const std::vector<unsigned char>& rgba); // 아래 줄부터 저장된 RGBA
 
 private:
+	void RunCommand(const std::vector<std::string>& words); // 명령 하나 실행
 	void WriteReport();
 
 	Hooks   m_hooks;                                    // 화면이 연결한 동작

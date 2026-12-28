@@ -1,5 +1,6 @@
 ﻿#include <pch.h>
 #include "World/TileLoader.h"
+#include "World/GlUtil.h"
 #include <sqlite3.h>
 #include <winhttp.h>
 #include "Map/stb_image.h"
@@ -221,6 +222,23 @@ namespace World
 		return northEast.x > 124.0 && southWest.x < 132.5 && northEast.y > 32.5 && southWest.y < 43.2;
 	}
 
+	void Downloads::SetError(const std::wstring& text)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (text != m_error && !text.empty()) Log("지도 그림을 받지 못함: " + std::string(CW2A(text.c_str())));
+		m_error = text;
+	}
+
+	// 브이월드가 그림 대신 보낸 안내문에서 이유만 꺼냄. 안내문이 아니면 빈 글
+	static std::wstring FindRefusal(const std::vector<uint8_t>& bytes)
+	{
+		if (bytes.empty() || bytes[0] != '<') return L"";
+		const std::string text(bytes.begin(), bytes.end()), startMark = "<![CDATA[";
+		const size_t start = text.find(startMark), end = text.find("]]>");
+		if (start == std::string::npos || end == std::string::npos || end < start) return L"알 수 없는 응답";
+		return std::wstring(CA2W(text.substr(start + startMark.size(), end - start - startMark.size()).c_str(), CP_UTF8));
+	}
+
 	// 받는 중인 요청을 모두 닫아 기다리던 스레드를 풀어 줌
 	void Downloads::Cancel()
 	{
@@ -294,8 +312,14 @@ namespace World
 				}
 			}
 			if (downloads->Remove(request)) WinHttpCloseHandle(request);
-			if ((status >= 400 && status < 500) || status == 564) return std::make_unique<ImageData>(); // 브이월드에 없는 그림
-			if (bytes.empty()) return nullptr;
+			if (status == 404 || status == 564) return std::make_unique<ImageData>(); // 브이월드에 없는 그림
+			if (bytes.empty()) { // 받지 못한 그림은 잠시 뒤에 다시 받음
+				downloads->SetError(status == 0 ? L"브이월드 서버에 연결하지 못함" : status == 200 ? L"받다가 끊김" : L"HTTP " + std::to_wstring(status));
+				return nullptr;
+			}
+			const std::wstring refusal = FindRefusal(bytes); // 인증키가 틀리면 200과 함께 이유를 적은 XML을 보냄
+			downloads->SetError(refusal);
+			if (!refusal.empty()) return nullptr;
 			return DecodeImage(bytes); // 압축도 이 스레드에서 풀어 화면이 끊기지 않게 함
 		};
 	}

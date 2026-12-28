@@ -100,6 +100,7 @@ namespace World
 		const std::string& GetTileFile() const { return m_tileFile; }
 		void ReloadBuildings();                                 // 타일 파일의 건물이 바뀌었을 때 다시 읽음
 		const std::string& GetWorldFile() const { return m_worldFile; }
+		std::wstring GetImageError() const { return m_downloads ? m_downloads->GetError() : L""; } // 지도 그림을 받지 못하는 이유. 없으면 빈 글
 
 	private:
 		// 읽어 둔 타일. used는 마지막으로 쓴 프레임 번호
@@ -154,9 +155,8 @@ namespace World
 		};
 		struct Cascade // 그림자 맵 한 장
 		{
-			glm::mat4  render;        // 위치 -> 그림자 맵에 그릴 위치
-			CullVolume volume;        // 그림자를 드리울 수 있는 범위
-			float      radius = 0.0f; // 덮는 범위의 반지름(m)
+			glm::mat4  render; // 위치 -> 그림자 맵에 그릴 위치
+			CullVolume volume; // 그림자를 드리울 수 있는 범위
 		};
 
 		const TilePatch& GetPatch(const TileKey& key); // 타일의 위치와 굽은 모양
@@ -296,6 +296,7 @@ namespace World
 		Objects      m_objects;             // 콘텐츠가 올린 물체·선·글자
 		HeightReader m_heights;             // 화면과 상관없는 땅 높이
 		PickResult   m_selected;            // 고른 건물
+		std::vector<BuildingFacts> m_selectedFacts; // 고른 건물의 원본 속성 하나. 아직 읽지 않았으면 비어 있음
 		GLuint       m_selectVao       = 0; // 고른 건물 강조용
 		GLuint       m_selectBuffer    = 0;
 		int32_t      m_selectTriangles = 0; // 면의 정점 수

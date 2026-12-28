@@ -51,6 +51,27 @@ bool InspectRunner::Start(const std::wstring& commandLine, Hooks hooks)
 	return true;
 }
 
+// 명령 하나 실행. cam과 shot은 화면이 준비되기를 기다리게 함
+void InspectRunner::RunCommand(const std::vector<std::string>& words)
+{
+	if (words[0] == "cam" && words.size() >= 7) {
+		m_pose = { words[1], std::stod(words[2]), std::stod(words[3]), std::stod(words[4]), std::stod(words[5]), std::stod(words[6]),
+			words.size() > 7 ? std::stod(words[7]) : 20.0 };
+		m_hooks.setCamera(m_pose);
+	}
+	else if (words[0] == "shot" && words.size() >= 2) { // 카메라를 그대로 두고 저장
+		m_pose.name        = words[1];
+		m_pose.waitSeconds = words.size() > 2 ? std::stod(words[2]) : 20.0;
+	}
+	else {
+		m_hooks.command(words[0], std::vector<std::string>(words.begin() + 1, words.end()));
+		return;
+	}
+	m_poseStart = std::chrono::steady_clock::now();
+	m_isWaiting = true;
+	m_idleTicks = 0;
+}
+
 // 명령을 하나 실행하거나, 화면이 준비되기를 기다려 측정하고 저장
 void InspectRunner::Tick()
 {
@@ -65,22 +86,12 @@ void InspectRunner::Tick()
 			return;
 		}
 		const std::vector<std::string>& words = m_commands[m_commandIndex++];
-		if (words[0] == "cam" && words.size() >= 7) {
-			m_pose = { words[1], std::stod(words[2]), std::stod(words[3]), std::stod(words[4]), std::stod(words[5]), std::stod(words[6]),
-				words.size() > 7 ? std::stod(words[7]) : 20.0 };
-			m_hooks.setCamera(m_pose);
-			m_poseStart = std::chrono::steady_clock::now();
-			m_isWaiting = true;
-			m_idleTicks = 0;
+		try { RunCommand(words); }
+		catch (const std::exception&) { // 숫자 자리에 다른 글이 있으면 적어 두고 다음 명령으로
+			m_report += "읽을 수 없는 명령:";
+			for (const std::string& word : words) m_report += " " + word;
+			m_report += "\n";
 		}
-		else if (words[0] == "shot" && words.size() >= 2) { // 카메라를 그대로 두고 저장
-			m_pose.name        = words[1];
-			m_pose.waitSeconds = words.size() > 2 ? std::stod(words[2]) : 20.0;
-			m_poseStart = std::chrono::steady_clock::now();
-			m_isWaiting = true;
-			m_idleTicks = 0;
-		}
-		else m_hooks.command(words[0], std::vector<std::string>(words.begin() + 1, words.end()));
 		return;
 	}
 

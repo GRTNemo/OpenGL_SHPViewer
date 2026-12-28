@@ -949,8 +949,12 @@ void CSHPViewerStudyView::CheckRebuild()
 	CloseHandle(m_converter);
 	m_converter = nullptr;
 	m_panelLeft.m_pageWorld.SetRebuilding(false);
-	if (exitCode == 0) { m_world.GetScene().ReloadBuildings(); m_measure.OnBuildingsChanged(); }
-	else AfxMessageBox(_T("건물을 갱신하지 못했습니다. 건물을 지운 파일은 전체를 다시 변환해야 합니다. 3D 지도는 바뀌지 않았습니다."));
+	if (exitCode == 0) {
+		m_world.GetScene().ReloadBuildings();
+		if (!m_content.IsRunning() && m_measure.GetCurrent() == MeasureTool::Kind::None) ShowPickedInfo({}); // 고치기 전의 건물 정보는 닫음
+		m_measure.OnBuildingsChanged();
+	}
+	else AfxMessageBox(_T("건물을 갱신하지 못했습니다. 건물을 지우거나 건물 파일을 더하고 뺐으면 전체를 다시 변환해야 합니다. 3D 지도는 바뀌지 않았습니다."));
 }
 
 // 고른 콘텐츠를 시작하거나 끝냄. 시작할 때는 재는 도구와 고른 건물을 정리
@@ -982,6 +986,8 @@ void CSHPViewerStudyView::UpdateWorldInfo(float fps)
 	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m, 땅 높이 %.1f m\n왼쪽 끌기 이동, 오른쪽 끌기 회전, 휠 확대\n")
 		_T("자료: 국토지리정보원, 국토교통부, 브이월드, NOAA ETOPO 2022, NASA Blue Marble"),
 		camera.m_longitude, camera.m_latitude, camera.m_height, m_world.GetScene().GetGroundHeight(camera.m_longitude, camera.m_latitude));
+	const std::wstring imageError = m_world.GetScene().GetImageError();
+	if (!imageError.empty()) text = _T("지도 그림을 받지 못함: ") + CString(imageError.c_str()) + _T("\n") + text;
 	m_panelLeft.m_pageWorld.SetInfo(text);
 }
 

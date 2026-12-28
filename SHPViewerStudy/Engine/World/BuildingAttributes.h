@@ -15,9 +15,9 @@ namespace World
 		std::vector<std::pair<std::wstring, std::wstring>> Read(const BuildingRecord& record) const;
 		std::vector<BuildingFacts> ReadFacts(const std::vector<BuildingRecord>& records) const; // 색칠에 쓸 속성만 한꺼번에. 여러 스레드가 함께 불러도 됨
 		bool HasSource() const { return !m_folder.empty(); }
-		const std::wstring& Folder() const { return m_folder; }
+		const std::wstring& GetFolder() const { return m_folder; }
 	private:
-		std::wstring DbfPath(uint32_t sourceId) const; // 없으면 빈 글자
+		std::wstring GetDbfPath(uint32_t sourceId) const; // 없으면 빈 글자
 		std::wstring m_folder;                 // 원본 SHP 폴더
 		std::vector<std::wstring> m_sources;   // sourceId -> 폴더 기준 상대 경로
 		std::vector<uint32_t> m_records;       // 변환할 때의 레코드 수. 지금 파일이 더 적으면 건물이 지워져 번호가 밀린 것

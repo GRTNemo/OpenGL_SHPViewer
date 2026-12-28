@@ -37,7 +37,7 @@ bool InspectRunner::Start(const std::wstring& commandLine, Hooks hooks)
 	m_hooks = std::move(hooks);
 	m_isActive = true;
 
-	for (const auto& [name, milliseconds] : PerfStats::Get().loadTimes) {
+	for (const auto& [name, milliseconds] : PerfStats::Get().m_loadTimes) {
 		char text[256]; sprintf_s(text, "load\t%s\t%.1f ms\n", name.c_str(), milliseconds);
 		m_report += text;
 	}
@@ -85,14 +85,14 @@ void InspectRunner::Tick()
 		m_hooks.render();
 		glFinish();
 		frameTimes.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-		cpuTimes.push_back(PerfStats::Get().cpuMs);
-		gpuTimes.push_back(PerfStats::Get().gpuMs);
+		cpuTimes.push_back(PerfStats::Get().m_cpuMs);
+		gpuTimes.push_back(PerfStats::Get().m_gpuMs);
 	}
 	auto median = [](std::vector<double>& values) { std::sort(values.begin(), values.end()); return values[values.size() / 2]; };
 	const PerfStats& stats = PerfStats::Get();
 	char text[1024];
 	sprintf_s(text, "cam\t%s\tready %.2f s%s\tframe %.2f ms\tcpu %.2f ms\tgpu %.2f ms\tdraw %d\ttri %lld\ttileMem %.1f MB\t%s\n", m_pose.name.c_str(), waited, m_idleTicks < 15 ? "(timeout)" : "",
-		median(frameTimes), median(cpuTimes), median(gpuTimes), stats.lastDrawCalls, static_cast<long long>(stats.lastTriangles), stats.tileMemoryBytes / 1048576.0, stats.extra.substr(0, 400).c_str());
+		median(frameTimes), median(cpuTimes), median(gpuTimes), stats.m_lastDrawCalls, static_cast<long long>(stats.m_lastTriangles), stats.m_tileMemoryBytes / 1048576.0, stats.m_extra.substr(0, 400).c_str());
 	m_report += text;
 
 	m_isCaptureRequested = true;

@@ -20,8 +20,8 @@ void PerfStats::InitGpuTimer()
 
 void PerfStats::BeginFrame()
 {
-	drawCalls = 0;
-	triangles = 0;
+	m_drawCalls = 0;
+	m_triangles = 0;
 	m_cpuStart = std::chrono::steady_clock::now();
 	if (!m_hasGpuTimer) return;
 
@@ -33,7 +33,7 @@ void PerfStats::BeginFrame()
 		if (!isReady) continue;
 		GLuint64 nanoseconds = 0;
 		s_getQueryResult(m_queries[i], GL_QUERY_RESULT, &nanoseconds);
-		gpuMs = nanoseconds / 1.0e6;
+		m_gpuMs = nanoseconds / 1.0e6;
 		m_isPending[i] = false;
 	}
 
@@ -52,12 +52,12 @@ void PerfStats::EndFrame()
 		m_isQueryOpen = false;
 	}
 	m_frameIndex++;
-	cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_cpuStart).count();
-	lastDrawCalls = drawCalls;
-	lastTriangles = triangles;
+	m_cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_cpuStart).count();
+	m_lastDrawCalls = m_drawCalls;
+	m_lastTriangles = m_triangles;
 }
 
 void PerfStats::AddLoadTime(const std::string& name, std::chrono::steady_clock::time_point start)
 {
-	loadTimes.push_back({ name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() });
+	m_loadTimes.push_back({ name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() });
 }

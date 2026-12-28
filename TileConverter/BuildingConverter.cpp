@@ -7,14 +7,16 @@
 // 건물 SHP -> 건물 타일 (바닥 외곽선 + 지붕 삼각형 + 높이)
 namespace
 {
-	struct Entry { // 1차로 모으는 건물 정보
+	struct Entry // 1차로 모으는 건물 정보
+	{
 		uint32_t tileX : 16, tileY : 16;
 		uint32_t recordId;
 		float    height;
 		uint16_t sourceId;
 		uint8_t  heightSource, usage;
 	};
-	struct Building { // 삼각형으로 나눈 건물 (좌표는 줌 15 타일 단위)
+	struct Building // 삼각형으로 나눈 건물 (좌표는 줌 15 타일 단위)
+	{
 		World::BuildingRecord record;
 		std::vector<glm::dvec2> points;
 		std::vector<uint16_t> rings, indices;
@@ -35,7 +37,7 @@ namespace
 		return static_cast<float>(std::clamp(2.5 + std::sqrt(area) * 0.12, 3.0, 9.0));
 	}
 
-	double SignedArea(const std::vector<glm::dvec2>& ring)
+	double GetSignedArea(const std::vector<glm::dvec2>& ring)
 	{
 		double area = 0.0;
 		for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) area += ring[j].x * ring[i].y - ring[i].x * ring[j].y;
@@ -57,7 +59,7 @@ namespace
 		std::vector<std::vector<glm::dvec2>> rings;
 		for (int32_t part = 0; part < shape.partCount; part++) {
 			std::vector<glm::dvec2> ring;
-			for (int32_t i = shape.PartStart(part); i < shape.PartEnd(part); i++) {
+			for (int32_t i = shape.GetPartStart(part); i < shape.GetPartEnd(part); i++) {
 				double x, y; shape.Point(i, x, y);
 				glm::dvec2 p(x - cx, y - cy);
 				if (ring.empty() || glm::distance(ring.back(), p) > 0.02) ring.push_back(p);
@@ -68,14 +70,14 @@ namespace
 				double length = glm::length(d), gap = length > 0.0 ? std::abs(d.x * (b.y - a.y) - d.y * (b.x - a.x)) / length : 1.0;
 				if (gap < 0.02 && glm::dot(b - a, c - b) > 0.0) ring.erase(ring.begin() + i); else i++;
 			}
-			if (ring.size() >= 3 && std::abs(SignedArea(ring)) > 0.05) rings.push_back(std::move(ring));
+			if (ring.size() >= 3 && std::abs(GetSignedArea(ring)) > 0.05) rings.push_back(std::move(ring));
 		}
 		if (rings.empty()) return "넓이가 없는 도형";
 		size_t total = 0; double area = 0.0;
 		for (size_t i = 0; i < rings.size(); i++) { // 다른 고리 안에 홀수 번 들어 있으면 구멍
 			int32_t depth = 0;
 			if (rings.size() > 1) for (size_t j = 0; j < rings.size(); j++) if (i != j && IsInside(rings[j], (rings[i][0] + rings[i][1]) * 0.5)) depth++;
-			double ringArea = SignedArea(rings[i]);
+			double ringArea = GetSignedArea(rings[i]);
 			if ((ringArea > 0.0) != (depth % 2 == 0)) std::reverse(rings[i].begin(), rings[i].end());
 			area += depth % 2 == 0 ? std::abs(ringArea) : -std::abs(ringArea);
 			total += rings[i].size();
@@ -124,7 +126,7 @@ namespace
 		}
 		if (points.size() > 65000 || out.indices.size() > 65535) return "삼각형이 너무 많음";
 		out.points.resize(points.size());
-		for (size_t i = 0; i < points.size(); i++) out.points[i] = Geo::LonLatToTile(Geo::Tm5186().Inverse({ points[i].x + cx, points[i].y + cy }), World::kBuildingMaxZoom);
+		for (size_t i = 0; i < points.size(); i++) out.points[i] = Geo::LonLatToTile(Geo::GetTm5186().Inverse({ points[i].x + cx, points[i].y + cy }), World::kBuildingMaxZoom);
 		out.area = area;
 		out.size = (std::max)(std::sqrt((std::max)(area, 0.0)), static_cast<double>(out.record.height));
 		return "";
@@ -166,7 +168,7 @@ namespace
 			tile.ringSizes.insert(tile.ringSizes.end(), building->rings.begin(), building->rings.end());
 			tile.indices.insert(tile.indices.end(), building->indices.begin(), building->indices.end());
 		}
-		store.Put(World::TileId(World::TileLayer::Building, z, x, y), World::EncodeBuildings(tile));
+		store.Put(World::GetTileId(World::TileLayer::Building, z, x, y), World::EncodeBuildings(tile));
 	}
 }
 
@@ -190,16 +192,16 @@ void UpdateBuildings(Options options, TileStore& store)
 	std::vector<uint8_t> data;
 	for (int32_t y = first.y * scale - 1; y <= (last.y + 1) * scale; y++) for (int32_t x = first.x * scale - 1; x <= (last.x + 1) * scale; x++) { // 경계에 걸친 건물이 있어 한 장씩 더 읽음
 		World::TerrainTile tile;
-		if (!store.Get(World::TileId(World::TileLayer::Terrain, World::kTerrainMaxZoom, x, y), data)) continue;
+		if (!store.Get(World::GetTileId(World::TileLayer::Terrain, World::kTerrainMaxZoom, x, y), data)) continue;
 		if (!World::DecodeTerrain(data.data(), data.size(), tile)) throw std::runtime_error("지형 타일을 읽을 수 없음");
 		HeightLevel::Block& block = ground.Add(x, y);
-		for (int32_t row = 0; row < HeightLevel::kBlock; row++) for (int32_t column = 0; column < HeightLevel::kBlock; column++) block[row * HeightLevel::kBlock + column] = World::PackHeight(tile.Height(column, row));
+		for (int32_t row = 0; row < HeightLevel::kBlock; row++) for (int32_t column = 0; column < HeightLevel::kBlock; column++) block[row * HeightLevel::kBlock + column] = World::PackHeight(tile.GetHeight(column, row));
 		for (int32_t i = -1; i <= World::kGridSize; i++) for (int32_t edge : { -1, HeightLevel::kBlock, World::kGridSize }) {
-			(*border)[key(x * 64ll + edge, y * 64ll + i)] = tile.Height(edge, i);
-			(*border)[key(x * 64ll + i, y * 64ll + edge)] = tile.Height(i, edge);
+			(*border)[key(x * 64ll + edge, y * 64ll + i)] = tile.GetHeight(edge, i);
+			(*border)[key(x * 64ll + i, y * 64ll + edge)] = tile.GetHeight(i, edge);
 		}
 	}
-	for (int32_t z = top; z <= zoom; z++) for (int32_t y = first.y << (z - top); y < (last.y + 1) << (z - top); y++) for (int32_t x = first.x << (z - top); x < (last.x + 1) << (z - top); x++) store.Delete(World::TileId(World::TileLayer::Building, z, x, y));
+	for (int32_t z = top; z <= zoom; z++) for (int32_t y = first.y << (z - top); y < (last.y + 1) << (z - top); y++) for (int32_t x = first.x << (z - top); x < (last.x + 1) << (z - top); x++) store.Delete(World::GetTileId(World::TileLayer::Building, z, x, y));
 	ConvertBuildings(options, store, ground);
 }
 
@@ -226,7 +228,7 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 		const ShapeFile& file = *files.back();
 		const size_t source = files.size() - 1;
 		if (!file.isValid) throw std::runtime_error("건물 파일을 읽을 수 없음: " + path.string());
-		if (options.isUpdate && store.SourceRecords(static_cast<int32_t>(source)) > file.Count()) throw std::runtime_error("건물이 지워져 레코드 번호가 바뀜. 전체를 다시 변환해야 함");
+		if (options.isUpdate && store.GetSourceRecords(static_cast<int32_t>(source)) > file.Count()) throw std::runtime_error("건물이 지워져 레코드 번호가 바뀜. 전체를 다시 변환해야 함");
 		store.SetSource(static_cast<int32_t>(source), "building", reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()), std::filesystem::file_size(path), std::filesystem::last_write_time(path).time_since_epoch().count(), file.Count());
 		const int32_t heightField = file.Field("HEIGHT"), floorField = file.Field("GRND_FLR"), usageField = file.Field("USABILITY");
 		std::mutex entryMutex;
@@ -236,7 +238,7 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 			for (uint32_t i = static_cast<uint32_t>(c * chunk); i < (std::min)(static_cast<uint32_t>((c + 1) * chunk), file.Count()); i++) {
 				ShapeView shape;
 				if (!file.Read(i, shape)) { fail(source, i, "도형이 없거나 손상됨"); continue; }
-				glm::ivec2 tile(glm::floor(Geo::LonLatToTile(Geo::Tm5186().Inverse({ (shape.box[0] + shape.box[2]) * 0.5, (shape.box[1] + shape.box[3]) * 0.5 }), zoom)));
+				glm::ivec2 tile(glm::floor(Geo::LonLatToTile(Geo::GetTm5186().Inverse({ (shape.box[0] + shape.box[2]) * 0.5, (shape.box[1] + shape.box[3]) * 0.5 }), zoom)));
 				if (tile.x < first.x || tile.y < first.y || tile.x > last.x || tile.y > last.y) {
 					glm::dvec2 p = Geo::TileToLonLat(tile, zoom);
 					if (p.x < 124.5 || p.x > 132.0 || p.y < 32.9 || p.y > 38.7) fail(source, i, "좌표가 우리나라 밖");

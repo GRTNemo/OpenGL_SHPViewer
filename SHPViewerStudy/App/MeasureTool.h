@@ -10,11 +10,11 @@ class MeasureTool
 {
 public:
 	enum class Kind { None, Distance, Sunlight };
-	std::function<void(const CString&)> onResult; // 잰 결과 글. 도구가 끝나면 빈 글
+	std::function<void(const CString&)> m_onResult; // 잰 결과 글. 도구가 끝나면 빈 글
 
 	explicit MeasureTool(World::WorldScene& scene) : m_scene(scene) {}
 	void Start(Kind kind);  // None이면 끝내고 지도에 그린 것을 지움
-	Kind Current() const { return m_kind; }
+	Kind GetCurrent() const { return m_kind; }
 	bool OnClick(const World::PickResult& pick); // 도구가 사용했으면 true
 	void OnDateChanged()  { if (m_hasSunPoint) ShowSunlight(); }
 	void OnBuildingsChanged(); // 건물을 숨기거나 다시 보였을 때
@@ -31,5 +31,5 @@ private:
 	void Clear();
 	void ShowDistance();
 	void ShowSunlight();
-	template <class T> void Draw(const T& item) { m_items.push_back(m_scene.Items().Add(item)); }
+	template <class T> void Draw(const T& item) { m_items.push_back(m_scene.GetItems().Add(item)); }
 };

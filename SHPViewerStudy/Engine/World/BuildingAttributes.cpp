@@ -39,7 +39,7 @@ namespace World
 		sqlite3_finalize(select); sqlite3_close(db);
 	}
 
-	std::wstring BuildingAttributes::DbfPath(uint32_t sourceId) const
+	std::wstring BuildingAttributes::GetDbfPath(uint32_t sourceId) const
 	{
 		if (m_folder.empty() || sourceId >= m_sources.size() || m_sources[sourceId].empty()) return L"";
 		return (std::filesystem::path(m_folder) / m_sources[sourceId]).replace_extension(L".dbf").wstring();
@@ -50,14 +50,14 @@ namespace World
 		std::vector<BuildingFacts> facts(records.size());
 		std::vector<uint32_t> order(records.size());
 		for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
-		std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return BuildingStyles::Id(records[a]) < BuildingStyles::Id(records[b]); }); // 파일에 적힌 순서로 읽음
+		std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return BuildingStyles::GetBuildingId(records[a]) < BuildingStyles::GetBuildingId(records[b]); }); // 파일에 적힌 순서로 읽음
 		constexpr uint32_t kBlock = 256 << 10; // 가까이 있는 레코드는 한 번에 읽을 크기
 		std::vector<char> block;
 		for (size_t begin = 0; begin < order.size(); ) {
 			const uint32_t source = records[order[begin]].sourceId;
 			size_t end = begin;
 			while (end < order.size() && records[order[end]].sourceId == source) end++;
-			const std::wstring path = DbfPath(source);
+			const std::wstring path = GetDbfPath(source);
 			std::ifstream file(path, std::ios::binary); // 편집 화면에서 저장할 수 있도록 타일 하나를 읽는 동안만 엶
 			for (int32_t i = 0; i < 5 && !path.empty() && !file; i++) { Sleep(200); file.clear(); file.open(path, std::ios::binary); } // 마침 저장하는 중이면 잠시 기다림
 			uint8_t header[32];
@@ -105,7 +105,7 @@ namespace World
 	std::vector<std::pair<std::wstring, std::wstring>> BuildingAttributes::Read(const BuildingRecord& record) const
 	{
 		std::vector<std::pair<std::wstring, std::wstring>> result;
-		const std::filesystem::path path = DbfPath(record.sourceId);
+		const std::filesystem::path path = GetDbfPath(record.sourceId);
 		if (path.empty()) return result;
 		std::ifstream file(path, std::ios::binary);
 		uint8_t header[32];

@@ -24,13 +24,15 @@ public:
 	virtual void Stop(ContentHost& host) {}                                                  // 끝낼 때. 물체·물리·카메라 설정은 host가 되돌림
 };
 
-struct ContentInfo {
+struct ContentInfo
+{
 	std::wstring name, description;
 	std::function<std::unique_ptr<Content>()> make;
 };
-std::vector<ContentInfo>& ContentList(); // 등록된 콘텐츠 (이름 순)
+std::vector<ContentInfo>& GetContentList(); // 등록된 콘텐츠 (이름 순)
 
-struct RegisterContent {
+struct RegisterContent
+{
 	RegisterContent(const wchar_t* name, const wchar_t* description, std::function<std::unique_ptr<Content>()> make);
 };
 
@@ -43,31 +45,31 @@ public:
 	explicit ContentHost(WorldMode& world) : m_world(world) {}
 
 	// ---- 지도와 카메라 ----
-	World::WorldScene&    Scene();
-	World::WorldSettings& Settings();                                 // 지도 종류, 시각, 그릴 범위 등. 바꾼 뒤 Scene().ApplySettings()
+	World::WorldScene&    GetScene();
+	World::WorldSettings& GetSettings();                                 // 지도 종류, 시각, 그릴 범위 등. 바꾼 뒤 GetScene().ApplySettings()
 	void SetArea(double west, double south, double east, double north, int32_t maxZoom = 19); // 필요한 타일만 읽도록 범위와 가장 자세한 줌을 정함
-	void SetCamera(double lon, double lat, double height, double heading, double tilt);
-	void FlyTo(double lon, double lat, double height, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // height: 해발(m), tilt: 0 아래 ~ 90 수평
-	void FlyAround(double lon, double lat, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // 그 지점을 distance만큼 떨어져서 바라봄
+	void SetCamera(double longitude, double latitude, double height, double heading, double tilt);
+	void FlyTo(double longitude, double latitude, double height, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // height: 해발(m), tilt: 0 아래 ~ 90 수평
+	void FlyAround(double longitude, double latitude, double distance, double heading, double tilt, double seconds, std::function<void()> onArrive = nullptr); // 그 지점을 distance만큼 떨어져서 바라봄
 	void SetControl(CameraControl control);
 	void Follow(int32_t shapeId, double lookHeight, double distance, double heading, double tilt); // 물체 가운데에서 lookHeight 위를 distance만큼 떨어져 바라보며 따라감. 끌면 둘러보고 휠로 거리 조절. 벽에 가리면 앞으로 당김. SetControl로 끝냄
-	float GroundHeight(double lon, double lat); // 가장 자세한 지형으로 계산한 땅 높이
+	float GetGroundHeight(double longitude, double latitude); // 가장 자세한 지형으로 계산한 땅 높이
 
 	// ---- 거리와 방위 (타원체 기준) ----
-	static double Distance(const glm::dvec2& from, const glm::dvec2& to);                  // 두 경위도 사이의 땅 위 거리(m)
-	static double Azimuth(const glm::dvec2& from, const glm::dvec2& to);                   // 북쪽이 0, 시계 방향
+	static double GetDistance(const glm::dvec2& from, const glm::dvec2& to);                  // 두 경위도 사이의 땅 위 거리(m)
+	static double GetAzimuth(const glm::dvec2& from, const glm::dvec2& to);                   // 북쪽이 0, 시계 방향
 	static glm::dvec2 MoveTo(const glm::dvec2& from, double azimuth, double distance);     // 그 방위로 distance만큼 간 곳
-	static glm::dvec3 Offset(const glm::dvec3& from, const glm::dvec3& eastNorthUp);       // 그 자리의 동·북·위로 몇 m 옮긴 곳 (수 km 안에서)
-	static std::vector<glm::dvec3> Path(const glm::dvec2& from, double azimuth, double distance, double height, int32_t count); // 선을 그릴 점들
+	static glm::dvec3 GetOffset(const glm::dvec3& from, const glm::dvec3& eastNorthUp);       // 그 자리의 동·북·위로 몇 m 옮긴 곳 (수 km 안에서)
+	static std::vector<glm::dvec3> GetPath(const glm::dvec2& from, double azimuth, double distance, double height, int32_t count); // 선을 그릴 점들
 
 	// ---- 올리는 것과 물리 ----
-	World::Objects& Items();
-	World::BuildingStyles& Styles();                                  // 건물별 색·숨김. 콘텐츠를 시작할 때는 비어 있고, 끝나면 전 상태로 돌아감
+	World::Objects& GetItems();
+	World::BuildingStyles& GetStyles();                                  // 건물별 색·숨김. 콘텐츠를 시작할 때는 비어 있고, 끝나면 전 상태로 돌아감
 	Physics&        GetPhysics() { return m_physics; }
 
 	// ---- 키보드 ----
 	bool IsKeyDown(int32_t key) const { return key >= 0 && key < 256 && m_keys[key]; }
-	glm::dvec2 MoveInput() const;                                     // WASD나 화살표 키로 가려는 쪽 (오른쪽, 앞). 길이 0 또는 1
+	glm::dvec2 GetMoveInput() const;                                     // WASD나 화살표 키로 가려는 쪽 (오른쪽, 앞). 길이 0 또는 1
 
 	// ---- 왼쪽 패널 ----
 	void SetMessage(const std::wstring& text);
@@ -82,13 +84,13 @@ public:
 	void OnButton(int32_t index);
 	void OnKey(int32_t key, bool isDown);
 	void ReleaseKeys();                                               // 다른 창으로 옮겨 키를 뗀 것을 알 수 없을 때
-	std::string TestWalk(double lon, double lat, double limit);       // 검사 모드: 따라가는 물체가 그 지점에 닿을 때까지 카메라를 돌리며 W를 누름 (limit: 최대 초)
-	std::function<void(const std::wstring&)> onMessage;
-	std::function<void(const std::vector<std::wstring>&)> onButtons;
-	std::function<void()> onStop;                                     // 콘텐츠가 끝나 설정을 되돌린 뒤
+	std::string TestWalk(double longitude, double latitude, double limit);       // 검사 모드: 따라가는 물체가 그 지점에 닿을 때까지 카메라를 돌리며 W를 누름 (limit: 최대 초)
+	std::function<void(const std::wstring&)> m_onMessage;
+	std::function<void(const std::vector<std::wstring>&)> m_onButtons;
+	std::function<void()> m_onStop;                                     // 콘텐츠가 끝나 설정을 되돌린 뒤
 
 private:
-	struct Pose { double lon, lat, height, heading, tilt; };
+	struct Pose { double longitude, latitude, height, heading, tilt; };
 	struct Flight { Pose from, to; double seconds = 0.0, elapsed = 0.0, hop = 0.0; std::function<void()> onArrive; bool isActive = false; };
 	struct Following { int32_t shapeId = 0; double lookHeight = 0.0, seenDistance = 0.0, baseHeight = 0.0; bool isFirst = true; };
 	void Apply(const Pose& pose);

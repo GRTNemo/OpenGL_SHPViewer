@@ -11,7 +11,8 @@
 #include "TileStore.h"
 #include "Geo/GeoProjection.h"
 
-struct Options {
+struct Options
+{
 	std::filesystem::path shpRoot, output;
 	std::filesystem::path elevation; // 등고선이 없는 땅을 채울 고도 (없어도 됨)
 	double  box[4] = { 124.5, 32.9, 132.0, 38.7 }; // 변환할 범위 (경도 최소, 위도 최소, 경도 최대, 위도 최대). 기본은 대한민국 전체

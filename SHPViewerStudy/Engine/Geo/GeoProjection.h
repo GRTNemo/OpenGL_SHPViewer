@@ -59,7 +59,7 @@ namespace Geo
 				xi0  -= m_beta[j] * std::sin(k * xi) * std::cosh(k * eta);
 				eta0 -= m_beta[j] * std::cos(k * xi) * std::sinh(k * eta);
 			}
-			const double lon  = m_lon0 + std::atan2(std::sinh(eta0), std::cos(xi0));
+			const double longitude  = m_lon0 + std::atan2(std::sinh(eta0), std::cos(xi0));
 			const double tauP = std::sin(xi0) / std::hypot(std::sinh(eta0), std::cos(xi0));
 			const double e2   = m_eccentricity * m_eccentricity;
 			double tau = tauP / (1.0 - e2);
@@ -68,7 +68,7 @@ namespace Geo
 				const double tauI  = tau * std::hypot(1.0, sigma) - sigma * std::hypot(1.0, tau);
 				tau += (tauP - tauI) / std::hypot(1.0, tauI) * (1.0 + (1.0 - e2) * tau * tau) / ((1.0 - e2) * std::hypot(1.0, tau));
 			}
-			return { lon * kRadToDeg, std::atan(tau) * kRadToDeg };
+			return { longitude * kRadToDeg, std::atan(tau) * kRadToDeg };
 		}
 
 	private:
@@ -76,15 +76,15 @@ namespace Geo
 		double m_alpha[4], m_beta[4];
 	};
 
-	inline const TransverseMercator& Tm5186() { static const TransverseMercator tm(127.0, 38.0, 1.0,    200000.0,  600000.0);  return tm; } // 건물 SHP, 뷰어 평면 좌표
-	inline const TransverseMercator& Tm5179() { static const TransverseMercator tm(127.5, 38.0, 0.9996, 1000000.0, 2000000.0); return tm; } // 등고선 SHP (통합 좌표계)
+	inline const TransverseMercator& GetTm5186() { static const TransverseMercator tm(127.0, 38.0, 1.0,    200000.0,  600000.0);  return tm; } // 건물 SHP, 뷰어 평면 좌표
+	inline const TransverseMercator& GetTm5179() { static const TransverseMercator tm(127.5, 38.0, 0.9996, 1000000.0, 2000000.0); return tm; } // 등고선 SHP (통합 좌표계)
 
 	// 웹 메르카토르 타일 좌표 (WMTS와 같은 번호, 소수 부분은 타일 안 위치)
 	inline glm::dvec2 LonLatToTile(const glm::dvec2& lonLat, int zoom)
 	{
 		const double count = std::ldexp(1.0, zoom);
-		const double lat   = std::clamp(lonLat.y, -85.05112878, 85.05112878) * kDegToRad;
-		return { (lonLat.x + 180.0) / 360.0 * count, (1.0 - std::asinh(std::tan(lat)) / kPi) * 0.5 * count };
+		const double latitude   = std::clamp(lonLat.y, -85.05112878, 85.05112878) * kDegToRad;
+		return { (lonLat.x + 180.0) / 360.0 * count, (1.0 - std::asinh(std::tan(latitude)) / kPi) * 0.5 * count };
 	}
 	inline glm::dvec2 TileToLonLat(const glm::dvec2& tile, int zoom)
 	{
@@ -96,20 +96,20 @@ namespace Geo
 	inline glm::dvec3 LonLatToEcef(const glm::dvec3& lonLatHeight)
 	{
 		const double e2 = kFlattening * (2.0 - kFlattening);
-		const double lon = lonLatHeight.x * kDegToRad, lat = lonLatHeight.y * kDegToRad, h = lonLatHeight.z;
-		const double normal = kSemiMajor / std::sqrt(1.0 - e2 * std::sin(lat) * std::sin(lat));
-		return { (normal + h) * std::cos(lat) * std::cos(lon), (normal + h) * std::cos(lat) * std::sin(lon), (normal * (1.0 - e2) + h) * std::sin(lat) };
+		const double longitude = lonLatHeight.x * kDegToRad, latitude = lonLatHeight.y * kDegToRad, h = lonLatHeight.z;
+		const double normal = kSemiMajor / std::sqrt(1.0 - e2 * std::sin(latitude) * std::sin(latitude));
+		return { (normal + h) * std::cos(latitude) * std::cos(longitude), (normal + h) * std::cos(latitude) * std::sin(longitude), (normal * (1.0 - e2) + h) * std::sin(latitude) };
 	}
 	// 지구 중심 좌표 -> 경위도·높이
 	inline glm::dvec3 EcefToLonLat(const glm::dvec3& p)
 	{
 		const double e2 = kFlattening * (2.0 - kFlattening), r = std::hypot(p.x, p.y);
-		double lat = std::atan2(p.z, r * (1.0 - e2)), h = 0.0;
+		double latitude = std::atan2(p.z, r * (1.0 - e2)), h = 0.0;
 		for (int i = 0; i < 6; i++) {
-			const double s = std::sin(lat), normal = kSemiMajor / std::sqrt(1.0 - e2 * s * s);
-			h   = std::abs(lat) < 1.4 ? r / std::cos(lat) - normal : p.z / s - normal * (1.0 - e2);
-			lat = std::atan2(p.z, r * (1.0 - e2 * normal / (normal + h)));
+			const double s = std::sin(latitude), normal = kSemiMajor / std::sqrt(1.0 - e2 * s * s);
+			h   = std::abs(latitude) < 1.4 ? r / std::cos(latitude) - normal : p.z / s - normal * (1.0 - e2);
+			latitude = std::atan2(p.z, r * (1.0 - e2 * normal / (normal + h)));
 		}
-		return { std::atan2(p.y, p.x) * kRadToDeg, lat * kRadToDeg, h };
+		return { std::atan2(p.y, p.x) * kRadToDeg, latitude * kRadToDeg, h };
 	}
 }

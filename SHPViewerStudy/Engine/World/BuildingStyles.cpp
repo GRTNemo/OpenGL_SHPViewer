@@ -12,7 +12,7 @@ namespace World
 		const glm::u8vec3 kSteps[7] = { { 68, 24, 100 }, { 62, 73, 137 }, { 42, 112, 142 }, { 31, 152, 139 }, { 74, 193, 109 }, { 165, 219, 54 }, { 253, 231, 37 } };
 
 		// 건축법 시행령 별표 1의 용도 번호를 묶은 것. 0이면 자료 없음
-		int32_t UsageClass(int32_t usage)
+		int32_t FindUsageClass(int32_t usage)
 		{
 			switch (usage) {
 			case 1: return 0;                                              // 단독주택
@@ -74,12 +74,12 @@ namespace World
 
 	int32_t BuildingStyles::FindClass(const BuildingRecord& record, const BuildingFacts* facts) const
 	{
-		if (m_field == BuildingField::None || NeedsFacts() && !facts) return -1;
+		if (m_field == BuildingField::None || NeedFacts() && !facts) return -1;
 		const int32_t unknown = static_cast<int32_t>(m_classes.size()) - 1;
 		auto step = [&](float value) { return value <= 0.0f ? unknown : static_cast<int32_t>(std::upper_bound(m_limits.begin(), m_limits.end(), value) - m_limits.begin()); };
 		switch (m_field) {
 		case BuildingField::Height:    return static_cast<int32_t>(std::upper_bound(m_limits.begin(), m_limits.end(), record.height) - m_limits.begin());
-		case BuildingField::Usage:     return UsageClass(record.usage);
+		case BuildingField::Usage:     return FindUsageClass(record.usage);
 		case BuildingField::Year:      return step(facts->year);
 		case BuildingField::Floors:    return step(facts->floors);
 		case BuildingField::TotalArea: return step(facts->totalArea);
@@ -88,10 +88,10 @@ namespace World
 		return -1;
 	}
 
-	glm::u8vec4 BuildingStyles::Style(const BuildingRecord& record, const BuildingFacts* facts) const
+	glm::u8vec4 BuildingStyles::GetStyle(const BuildingRecord& record, const BuildingFacts* facts) const
 	{
 		if (!m_single.empty()) {
-			auto single = m_single.find(Id(record));
+			auto single = m_single.find(GetBuildingId(record));
 			if (single != m_single.end()) return single->second;
 		}
 		if (m_field == BuildingField::None) return glm::u8vec4(0, 0, 0, kDefault);

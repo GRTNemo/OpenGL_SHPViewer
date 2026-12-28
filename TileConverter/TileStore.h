@@ -62,7 +62,7 @@ public:
 	{
 		Bind("INSERT OR REPLACE INTO source VALUES(CAST(? AS INTEGER),?,?,CAST(? AS INTEGER),CAST(? AS INTEGER),CAST(? AS INTEGER))", { std::to_string(id), kind, path, std::to_string(size), std::to_string(modified), std::to_string(records) });
 	}
-	int64_t SourceRecords(int32_t id) // 지난 변환 때의 레코드 수. 없으면 -1
+	int64_t GetSourceRecords(int32_t id) // 지난 변환 때의 레코드 수. 없으면 -1
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		sqlite3_stmt* statement = nullptr; int64_t count = -1;

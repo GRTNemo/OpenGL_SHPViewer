@@ -65,7 +65,7 @@ namespace World
 		return true;
 	}
 
-	GLint Program::Location(const char* name)
+	GLint Program::GetLocation(const char* name)
 	{
 		auto found = m_locations.find(name);
 		if (found != m_locations.end()) return found->second;

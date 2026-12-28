@@ -44,7 +44,7 @@ private:
 	CameraManager    m_camera;       // 카메라 클래스
 	InspectRunner    m_inspect;      // 검사 모드 (명령줄 /inspect)
 	WorldMode        m_world;        // 3D 지도
-	MeasureTool      m_measure{ m_world.Scene() }; // 거리 재기, 일조 시간
+	MeasureTool      m_measure{ m_world.GetScene() }; // 거리 재기, 일조 시간
 	ContentHost      m_content{ m_world }; // 지도 위에서 돌아가는 콘텐츠
 	bool             m_isWorldMode = false; // true: 3D 지도, false: SHP 편집 화면
 

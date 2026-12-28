@@ -36,7 +36,7 @@ namespace World
 						m_wake.wait(lock, [this] { return m_isStopped || !m_requests.empty(); });
 						if (m_isStopped) return;
 						key = m_requests.back().key; m_requests.pop_back();
-						m_working.insert(key.Id());
+						m_working.insert(key.GetId());
 					}
 					std::unique_ptr<Result> result = load(key);
 					std::lock_guard<std::mutex> lock(m_mutex);
@@ -57,7 +57,7 @@ namespace World
 			std::sort(requests.begin(), requests.end(), [](const Request& a, const Request& b) { return a.priority > b.priority; });
 			std::lock_guard<std::mutex> lock(m_mutex);
 			m_requests.clear();
-			for (const Request& request : requests) if (!m_working.count(request.key.Id())) m_requests.push_back(request);
+			for (const Request& request : requests) if (!m_working.count(request.key.GetId())) m_requests.push_back(request);
 			if (!m_requests.empty()) m_wake.notify_all();
 		}
 		bool TakeResult(TileKey& key, std::unique_ptr<Result>& result)
@@ -66,7 +66,7 @@ namespace World
 			if (m_results.empty()) return false;
 			key = m_results.front().first; result = std::move(m_results.front().second);
 			m_results.erase(m_results.begin());
-			m_working.erase(key.Id());
+			m_working.erase(key.GetId());
 			return true;
 		}
 		bool IsIdle() { std::lock_guard<std::mutex> lock(m_mutex); return m_requests.empty() && m_working.empty(); }
@@ -81,12 +81,14 @@ namespace World
 		bool m_isStopped = true;
 	};
 
-	struct TerrainData {
+	struct TerrainData
+	{
 		TerrainTile tile;
 		std::vector<uint8_t> normals;      // 65x65, 동쪽·북쪽 기울기를 0~255로
 		float minHeight = 0.0f, maxHeight = 0.0f;
 	};
-	struct BuildingVertex { // 16바이트
+	struct BuildingVertex // 16바이트
+	{
 		int16_t  x, y;       // 타일 안 위치 (header.range 기준)
 		uint16_t height;     // 절대 높이 (PackHeight)
 		uint16_t above;      // 건물 바닥에서 잰 높이 (0.05m 단위)
@@ -96,7 +98,8 @@ namespace World
 		uint16_t along;      // 벽을 따라 잰 거리 (0.1m 단위, 지붕은 0)
 		uint16_t index;      // 타일 안 건물 번호 (건물별 색을 찾을 때 사용)
 	};
-	struct BuildingData {
+	struct BuildingData
+	{
 		BuildingTile tile;                 // 고르기·충돌 계산용 원본
 		std::vector<BuildingVertex> vertices;
 		std::vector<uint32_t> indices;
@@ -134,7 +137,7 @@ namespace World
 	{
 	public:
 		void Initialize(const std::string& utf8Path, const std::string& utf8WorldPath);
-		float Height(double lon, double lat);
+		float GetHeight(double longitude, double latitude);
 	private:
 		std::function<std::unique_ptr<TerrainData>(const TileKey&)> m_load;
 		std::unordered_map<int64_t, std::unique_ptr<TerrainData>> m_tiles; // 최근에 읽은 타일

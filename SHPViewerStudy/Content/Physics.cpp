@@ -65,7 +65,7 @@ namespace
 
 	// 물체에 붙이는 값: 물체 번호와, 땅에 닿은 것도 알릴지. 땅·건물은 0
 	constexpr uint64_t kReportGround = 1ull << 32;
-	int32_t ShapeId(uint64_t data) { return static_cast<int32_t>(data & 0xFFFFFFFFull); }
+	int32_t GetShapeId(uint64_t data) { return static_cast<int32_t>(data & 0xFFFFFFFFull); }
 
 	// Jolt가 알려 주는 접촉은 면 하나하나의 것이라, 두 물체 사이의 접촉 수를 세어 처음 닿을 때와 마지막으로 떨어질 때만 남긴다.
 	// 물체끼리의 접촉은 계산 중인 여러 스레드에서 불리므로 목록에 모아 두었다가 메인 스레드에서 꺼낸다
@@ -76,7 +76,7 @@ namespace
 
 		void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& manifold, JPH::ContactSettings&) override
 		{
-			int32_t first = ShapeId(a.GetUserData()), second = ShapeId(b.GetUserData());
+			int32_t first = GetShapeId(a.GetUserData()), second = GetShapeId(b.GetUserData());
 			if (!first && !second) return;
 			if ((!first && !(b.GetUserData() & kReportGround)) || (!second && !(a.GetUserData() & kReportGround))) return;
 			JPH::RVec3 place = manifold.GetWorldSpaceContactPointOn1(0);
@@ -117,17 +117,17 @@ namespace
 		// 캐릭터와 물체의 접촉
 		void OnContactAdded(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& part, JPH::RVec3Arg place, JPH::Vec3Arg normal, JPH::CharacterContactSettings&) override
 		{
-			int32_t first = ShapeId(character->GetUserData()), second = ShapeId(bodies->GetUserData(body));
+			int32_t first = GetShapeId(character->GetUserData()), second = GetShapeId(bodies->GetUserData(body));
 			if (!second) return;
 			float speed = std::abs((character->GetLinearVelocity() - bodies->GetPointVelocity(body, place)).Dot(normal));
 			std::lock_guard lock(m_mutex);
-			if (m_walking.emplace(WalkKey(first, body, part), second).second) Begin(first, second, speed, ToGlm(JPH::Vec3(place)));
+			if (m_walking.emplace(GetWalkKey(first, body, part), second).second) Begin(first, second, speed, ToGlm(JPH::Vec3(place)));
 		}
 		void OnContactRemoved(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& part) override
 		{
-			int32_t first = ShapeId(character->GetUserData());
+			int32_t first = GetShapeId(character->GetUserData());
 			std::lock_guard lock(m_mutex);
-			auto found = m_walking.find(WalkKey(first, body, part));
+			auto found = m_walking.find(GetWalkKey(first, body, part));
 			if (found == m_walking.end()) return;
 			End(first, found->second);
 			m_walking.erase(found);
@@ -138,7 +138,7 @@ namespace
 
 	private:
 		using WalkId = std::tuple<int32_t, uint32_t, uint32_t>;
-		static WalkId WalkKey(int32_t character, const JPH::BodyID& body, const JPH::SubShapeID& part) { return { character, body.GetIndexAndSequenceNumber(), part.GetValue() }; }
+		static WalkId GetWalkKey(int32_t character, const JPH::BodyID& body, const JPH::SubShapeID& part) { return { character, body.GetIndexAndSequenceNumber(), part.GetValue() }; }
 		void Begin(int32_t first, int32_t second, float speed, const glm::vec3& place)
 		{
 			if (first > second) std::swap(first, second);
@@ -207,7 +207,7 @@ struct Physics::Simulation
 		mesh.vertices.reserve(static_cast<size_t>(count) * count);
 		for (int32_t row = 0; row < count; row++) for (int32_t column = 0; column < count; column++) {
 			float height = data ? World::InterpolateHeight(data->tile, left + part * column / (count - 1), top + part * row / (count - 1)) : 0.0f;
-			glm::vec3 p = ToLocal(patch.origin + glm::dvec3(patch.At(static_cast<float>(column) / (count - 1), static_cast<float>(row) / (count - 1), height)));
+			glm::vec3 p = ToLocal(patch.origin + glm::dvec3(patch.GetPosition(static_cast<float>(column) / (count - 1), static_cast<float>(row) / (count - 1), height)));
 			mesh.vertices.push_back(JPH::Float3(p.x, p.y, p.z));
 		}
 		for (int32_t row = 0; row + 1 < count; row++) for (int32_t column = 0; column + 1 < count; column++) { // 화면과 같은 대각선
@@ -223,7 +223,7 @@ struct Physics::Simulation
 		const float scale = data.tile.header.range / 32767.0f;
 		Mesh mesh;
 		for (const World::BuildingVertex& vertex : data.vertices) {
-			glm::vec3 p = ToLocal(patch.origin + glm::dvec3(patch.At(0.5f + vertex.x * scale, 0.5f - vertex.y * scale, World::UnpackHeight(vertex.height))));
+			glm::vec3 p = ToLocal(patch.origin + glm::dvec3(patch.GetPosition(0.5f + vertex.x * scale, 0.5f - vertex.y * scale, World::UnpackHeight(vertex.height))));
 			mesh.vertices.push_back(JPH::Float3(p.x, p.y, p.z));
 		}
 		for (size_t i = 0; i + 2 < data.indices.size(); i += 3) AddTriangle(mesh, data.indices[i], data.indices[i + 1], data.indices[i + 2]);
@@ -245,14 +245,14 @@ struct Physics::Simulation
 	std::future<Ground> loading; // 뒤에서 읽는 중인 땅
 	std::set<int64_t> readyTiles; // 실제로 들어간 땅 타일
 
-	std::vector<Work> MissingTiles(double lon, double lat, double radius, bool hasBuildings)
+	std::vector<Work> FindMissingTiles(double longitude, double latitude, double radius, bool hasBuildings)
 	{
-		const glm::dvec2 center = Geo::LonLatToTile({ lon, lat }, World::kTerrainMaxZoom);
-		const double tileMeters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(lat * Geo::kDegToRad) / std::ldexp(1.0, World::kTerrainMaxZoom), reach = radius / tileMeters;
+		const glm::dvec2 center = Geo::LonLatToTile({ longitude, latitude }, World::kTerrainMaxZoom);
+		const double tileMeters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(latitude * Geo::kDegToRad) / std::ldexp(1.0, World::kTerrainMaxZoom), reach = radius / tileMeters;
 		std::vector<Work> works;
 		for (int32_t y = static_cast<int32_t>(std::floor(center.y - reach)); y <= center.y + reach; y++) for (int32_t x = static_cast<int32_t>(std::floor(center.x - reach)); x <= center.x + reach; x++) {
 			World::TileKey key{ World::kTerrainMaxZoom, x, y };
-			bool isGround = groundTiles.insert(key.Id()).second, isBuilding = hasBuildings && buildingTiles.insert(key.Id()).second;
+			bool isGround = groundTiles.insert(key.GetId()).second, isBuilding = hasBuildings && buildingTiles.insert(key.GetId()).second;
 			if (isGround || isBuilding) works.push_back({ key, isGround, isBuilding });
 		}
 		return works;
@@ -270,9 +270,9 @@ struct Physics::Simulation
 			if (works[i].isGround) {
 				World::TileKey source = key;
 				auto terrain = loadTerrain(source);
-				while (!terrain && source.z > 0 && !World::IsSeaTile(source, !worldFile.empty())) { source = source.Parent(); terrain = loadTerrain(source); } // 화면처럼 자료가 있는 상위 타일을 씀
+				while (!terrain && source.z > 0 && !World::IsSeaTile(source, !worldFile.empty())) { source = source.GetParent(); terrain = loadTerrain(source); } // 화면처럼 자료가 있는 상위 타일을 씀
 				meshes.push_back(MakeTerrain(key, terrain.get(), source));
-				result.tiles.push_back(key.Id());
+				result.tiles.push_back(key.GetId());
 			}
 			if (works[i].isBuilding) if (auto buildings = loadBuilding(key)) meshes.push_back(MakeBuildings(key, *buildings));
 			for (Mesh& mesh : meshes) {
@@ -331,7 +331,7 @@ namespace
 Physics::Physics() = default;
 Physics::~Physics() { Stop(); }
 
-void Physics::Start(World::WorldScene& scene, double lon, double lat, PhysicsQuality quality, bool isFineGround)
+void Physics::Start(World::WorldScene& scene, double longitude, double latitude, PhysicsQuality quality, bool isFineGround)
 {
 	Stop();
 	PrepareJolt();
@@ -339,10 +339,10 @@ void Physics::Start(World::WorldScene& scene, double lon, double lat, PhysicsQua
 	Simulation& s = *m_simulation;
 	s.quality = quality; s.isFineGround = isFineGround;
 	s.step = quality == PhysicsQuality::Precise ? 1.0 / 240.0 : 1.0 / 60.0;
-	s.globe.isGlobe = true;
-	s.origin = s.globe.ToWorld({ lon, lat, 0.0 });
-	s.axes = s.globe.Axes({ lon, lat, 0.0 });
-	s.tileFile = scene.TileFile(); s.worldFile = scene.WorldFile();
+	s.globe.m_isGlobe = true;
+	s.origin = s.globe.ToWorld({ longitude, latitude, 0.0 });
+	s.axes = s.globe.GetAxes({ longitude, latitude, 0.0 });
+	s.tileFile = scene.GetTileFile(); s.worldFile = scene.GetWorldFile();
 	s.system.Init(8192, 0, 16384, 8192, s.layers, s.layerToBroad, s.layerPair);
 	s.system.SetGravity(JPH::Vec3(0.0f, 0.0f, -9.80665f));
 	s.contacts.bodies = &s.system.GetBodyInterface();
@@ -362,15 +362,15 @@ void Physics::Stop()
 	JPH::BodyInterface& bodies = m_simulation->system.GetBodyInterface();
 	for (const JPH::BodyID& id : ids) { bodies.RemoveBody(id); bodies.DestroyBody(id); }
 	m_simulation.reset();
-	lastMilliseconds = 0.0;
+	m_lastMilliseconds = 0.0;
 }
 
-int32_t Physics::AddGround(double lon, double lat, double radius, bool hasBuildings)
+int32_t Physics::AddGround(double longitude, double latitude, double radius, bool hasBuildings)
 {
 	if (!m_simulation) return 0;
 	Simulation& s = *m_simulation;
 	if (s.loading.valid()) s.Insert(s.loading.get()); // 뒤에서 읽던 땅이 겹칠 수 있으므로 먼저 넣음
-	const std::vector<Simulation::Work> works = s.MissingTiles(lon, lat, radius, hasBuildings);
+	const std::vector<Simulation::Work> works = s.FindMissingTiles(longitude, latitude, radius, hasBuildings);
 	std::atomic<size_t> next{ 0 };
 	std::vector<std::future<Simulation::Ground>> workers;
 	for (int32_t i = 0; i < 4; i++) workers.push_back(std::async(std::launch::async, [&] { return s.Load(works, next); }));
@@ -380,20 +380,20 @@ int32_t Physics::AddGround(double lon, double lat, double radius, bool hasBuildi
 	return triangles;
 }
 
-void Physics::ExtendGround(double lon, double lat, double radius)
+void Physics::ExtendGround(double longitude, double latitude, double radius)
 {
 	if (!m_simulation || m_simulation->loading.valid()) return; // 하나씩 읽음. 끝나면 다음 프레임에 그때 위치로 다시 확인
 	Simulation& s = *m_simulation;
-	std::vector<Simulation::Work> works = s.MissingTiles(lon, lat, radius, true);
+	std::vector<Simulation::Work> works = s.FindMissingTiles(longitude, latitude, radius, true);
 	if (works.empty()) return;
 	s.loading = std::async(std::launch::async, [&s, works = std::move(works)] { std::atomic<size_t> next{ 0 }; return s.Load(works, next); });
 }
 
-bool Physics::HasGround(double lon, double lat) const
+bool Physics::HasGround(double longitude, double latitude) const
 {
 	if (!m_simulation) return false;
-	const glm::dvec2 at = glm::floor(Geo::LonLatToTile({ lon, lat }, World::kTerrainMaxZoom));
-	return m_simulation->readyTiles.count(World::TileKey{ World::kTerrainMaxZoom, static_cast<int32_t>(at.x), static_cast<int32_t>(at.y) }.Id()) > 0;
+	const glm::dvec2 at = glm::floor(Geo::LonLatToTile({ longitude, latitude }, World::kTerrainMaxZoom));
+	return m_simulation->readyTiles.count(World::TileKey{ World::kTerrainMaxZoom, static_cast<int32_t>(at.x), static_cast<int32_t>(at.y) }.GetId()) > 0;
 }
 
 bool Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info)
@@ -447,7 +447,7 @@ void Physics::Push(int32_t shapeId, const glm::vec3& velocityChange)
 	if (found != m_simulation->bodies.end()) m_simulation->system.GetBodyInterface().AddLinearVelocity(found->second.id, ToJolt(velocityChange));
 }
 
-glm::vec3 Physics::Velocity(int32_t shapeId) const
+glm::vec3 Physics::GetVelocity(int32_t shapeId) const
 {
 	if (!m_simulation) return glm::vec3(0.0f);
 	auto found = m_simulation->bodies.find(shapeId);
@@ -486,7 +486,7 @@ void Physics::Update(double seconds, World::Objects& objects)
 			body.isSettled = false;
 		}
 	}
-	if (isStepping) lastMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	if (isStepping) m_lastMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
 	// 화면 주기와 계산 간격이 다르면 끊겨 보이므로 마지막 두 계산 사이의 위치를 보여 줌
 	const float blend = s.Blend();

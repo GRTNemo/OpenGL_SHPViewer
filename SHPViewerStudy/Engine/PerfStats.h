@@ -16,20 +16,20 @@ public:
 	void EndFrame();      // 화면 교체 직전 호출
 
 	void AddDraw(GLenum mode, int64_t indexCount, int32_t instanceCount = 1) {
-		drawCalls++;
-		if (mode == GL_TRIANGLES) triangles += indexCount / 3 * instanceCount;
+		m_drawCalls++;
+		if (mode == GL_TRIANGLES) m_triangles += indexCount / 3 * instanceCount;
 	}
 	void AddLoadTime(const std::string& name, std::chrono::steady_clock::time_point start); // 여는 과정 시간 기록
 
-	int32_t drawCalls = 0;
-	int64_t triangles = 0;
-	int32_t lastDrawCalls = 0;   // 직전 프레임 값
-	int64_t lastTriangles = 0;
-	double  cpuMs = 0.0;
-	double  gpuMs = 0.0;
-	int64_t tileMemoryBytes = 0; // 지도·지형·건물 타일이 쓰는 GPU 메모리
-	std::string extra;           // 화면별 추가 정보
-	std::vector<std::pair<std::string, double>> loadTimes;
+	int32_t m_drawCalls = 0;
+	int64_t m_triangles = 0;
+	int32_t m_lastDrawCalls = 0;   // 직전 프레임 값
+	int64_t m_lastTriangles = 0;
+	double  m_cpuMs = 0.0;
+	double  m_gpuMs = 0.0;
+	int64_t m_tileMemoryBytes = 0; // 지도·지형·건물 타일이 쓰는 GPU 메모리
+	std::string m_extra;           // 화면별 추가 정보
+	std::vector<std::pair<std::string, double>> m_loadTimes;
 
 private:
 	static constexpr int32_t kQueryCount = 4;

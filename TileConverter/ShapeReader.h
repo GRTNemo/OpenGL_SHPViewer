@@ -39,13 +39,14 @@ private:
 	uint64_t m_size = 0;
 };
 
-struct ShapeView { // SHP 레코드 하나 (선·면)
+struct ShapeView // SHP 레코드 하나 (선·면)
+{
 	double  box[4];           // minX, minY, maxX, maxY
 	int32_t partCount = 0, pointCount = 0;
 	const uint8_t* parts = nullptr;
 	const uint8_t* points = nullptr;
-	int32_t PartStart(int32_t part) const { int32_t value; memcpy(&value, parts + part * 4, 4); return value; }
-	int32_t PartEnd(int32_t part) const { return part + 1 < partCount ? PartStart(part + 1) : pointCount; }
+	int32_t GetPartStart(int32_t part) const { int32_t value; memcpy(&value, parts + part * 4, 4); return value; }
+	int32_t GetPartEnd(int32_t part) const { return part + 1 < partCount ? GetPartStart(part + 1) : pointCount; }
 	void    Point(int32_t index, double& x, double& y) const { memcpy(&x, points + static_cast<size_t>(index) * 16, 8); memcpy(&y, points + static_cast<size_t>(index) * 16 + 8, 8); }
 };
 

@@ -71,14 +71,14 @@ namespace World
 
 		for (const auto& [id, shape] : m_shapes) {
 			if (!shape.isVisible) continue;
-			glm::mat3 turn = glm::mat3(frame.Axes(shape.lonLat)) * glm::mat3_cast(shape.rotation);
+			glm::mat3 turn = glm::mat3(frame.GetAxes(shape.lonLat)) * glm::mat3_cast(shape.rotation);
 			Instance instance;
 			for (int32_t i = 0; i < 3; i++) instance.axis[i] = turn[i] * shape.size[i];
-			instance.position = glm::vec3(frame.ToWorld(shape.lonLat) - camera.eye);
+			instance.position = glm::vec3(frame.ToWorld(shape.lonLat) - camera.m_eye);
 			instance.color = shape.color;
 			m_instances[static_cast<int32_t>(shape.kind)].push_back(instance);
 			float distance = glm::length(instance.position), radius = glm::length(shape.size) * 0.5f;
-			if (glm::dot(instance.position, glm::vec3(camera.forward)) > -radius) nearest = (std::min)(nearest, (std::max)(distance - radius, 0.4f));
+			if (glm::dot(instance.position, glm::vec3(camera.m_forward)) > -radius) nearest = (std::min)(nearest, (std::max)(distance - radius, 0.4f));
 			farthest = (std::max)(farthest, distance + radius);
 		}
 
@@ -87,10 +87,10 @@ namespace World
 			glm::vec3 previous(0.0f); bool wasVisible = false;
 			for (size_t i = 0; i < line.points.size(); i++) {
 				glm::dvec3 point = line.points[i];
-				if (line.isOnGround) point.z += scene.GroundHeight(point.x, point.y);
+				if (line.isOnGround) point.z += scene.GetGroundHeight(point.x, point.y);
 				glm::dvec3 world = frame.ToWorld(point);
-				const bool isVisible = !frame.isGlobe || !scene.IsBeyondHorizon(world);
-				glm::vec3 position(world - camera.eye);
+				const bool isVisible = !frame.m_isGlobe || !scene.IsBeyondHorizon(world);
+				glm::vec3 position(world - camera.m_eye);
 				if (i > 0 && (isVisible || wasVisible)) {
 					segments.push_back({ previous, position, line.color, line.width });
 					glm::vec3 along = position - previous;
@@ -113,9 +113,9 @@ namespace World
 			glm::vec4 position(glm::vec2(label.lonLat), 0.0f, 0.0f);
 			if (!label.isOnScreen) {
 				glm::dvec3 world = frame.ToWorld(label.lonLat);
-				if (frame.isGlobe && scene.IsBeyondHorizon(world)) continue;
-				position = glm::vec4(glm::vec3(world - camera.eye), 1.0f);
-				if (glm::dot(glm::vec3(position), glm::vec3(camera.forward)) <= 0.0f) continue;
+				if (frame.m_isGlobe && scene.IsBeyondHorizon(world)) continue;
+				position = glm::vec4(glm::vec3(world - camera.m_eye), 1.0f);
+				if (glm::dot(glm::vec3(position), glm::vec3(camera.m_forward)) <= 0.0f) continue;
 			}
 			m_labelDraws.push_back({ &picture, position, label.anchor, label.isOnScreen });
 		}

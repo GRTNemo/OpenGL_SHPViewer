@@ -6,7 +6,7 @@ in vec3 v_up;
 in vec3 v_wall;
 flat in vec2 v_building;
 flat in vec4 v_style;
-out vec4 o_color;
+out vec4 fragColor;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 
@@ -49,5 +49,5 @@ void main()
 		albedo *= 0.78 + 0.22 * smoothstep(0.0, 6.0, v_wall.y); // 바닥 쪽을 조금 어둡게
 	}
 	vec3 color = shade(albedo, normal, up, sunVisibility(v_position, normal)) + glow;
-	o_color = vec4(applyFog(color, v_position, normalize(v_up)), 1.0);
+	fragColor = vec4(applyFog(color, v_position, normalize(v_up)), 1.0);
 }

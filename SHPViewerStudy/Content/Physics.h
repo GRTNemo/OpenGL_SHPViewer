@@ -7,7 +7,8 @@ namespace World { class WorldScene; }
 
 enum class PhysicsQuality { Game, Precise }; // 게임: 1초에 60번, 땅은 두 칸에 하나 / 정밀: 1초에 240번, 땅은 모든 칸, 빠른 물체도 뚫고 지나가지 않게 검사
 
-struct BodyInfo {
+struct BodyInfo
+{
 	float mass = 100.0f;                   // kg
 	float friction = 0.6f, bounce = 0.2f;
 	float linearDamping = 0.02f, angularDamping = 0.05f; // 저절로 느려지는 정도
@@ -18,22 +19,25 @@ struct BodyInfo {
 };
 
 // 두 물체가 닿거나 떨어짐. 감지 영역이면 들어오거나 나감
-struct ContactEvent {
+struct ContactEvent
+{
 	int32_t    first = 0, second = 0;      // 물체 번호. 땅·건물은 0
 	bool       isBegin = true;             // true면 닿음, false면 떨어짐
 	float      speed = 0.0f;               // 닿을 때 서로 다가오던 속도 (m/s)
 	glm::dvec3 lonLat{ 0.0 };              // 닿은 곳 (닿을 때만)
 	bool Has(int32_t id) const { return first == id || second == id; }
-	int32_t Other(int32_t id) const { return first == id ? second : first; }
+	int32_t GetOther(int32_t id) const { return first == id ? second : first; }
 };
 
-struct CharacterInfo {
+struct CharacterInfo
+{
 	float height = 1.75f, radius = 0.3f;   // 서 있는 캡슐의 키와 반지름 (m)
 	float mass = 70.0f, pushForce = 400.0f; // 무게(kg), 물체를 미는 힘(N)
 	float maxSlope = 50.0f;                // 걸어 올라갈 수 있는 비탈 (도)
 	float stepHeight = 0.4f;               // 그냥 올라서는 턱 높이 (m)
 };
-struct CharacterState {
+struct CharacterState
+{
 	glm::dvec3 feet{ 0.0 };                // 발 위치 (경도, 위도, 해발)
 	glm::vec3  velocity{ 0.0f };           // (동, 북, 위) m/s
 	bool       isOnGround = false;
@@ -45,16 +49,16 @@ class Physics
 public:
 	Physics();
 	~Physics();
-	void Start(World::WorldScene& scene, double lon, double lat, PhysicsQuality quality = PhysicsQuality::Game, bool isFineGround = false); // isFineGround: 빠른 계산에서도 땅을 모든 칸으로 만들어 화면의 땅과 맞춤
+	void Start(World::WorldScene& scene, double longitude, double latitude, PhysicsQuality quality = PhysicsQuality::Game, bool isFineGround = false); // isFineGround: 빠른 계산에서도 땅을 모든 칸으로 만들어 화면의 땅과 맞춤
 	void Stop();
 	bool IsRunning() const { return m_simulation != nullptr; }
-	int32_t AddGround(double lon, double lat, double radius, bool hasBuildings = true); // 이 둘레의 지형과 건물을 부딪히는 면으로 추가. 이미 넣은 타일은 건너뜀. 추가한 삼각형 수
-	void ExtendGround(double lon, double lat, double radius);                           // AddGround와 같지만 뒤에서 읽어 화면이 멈추지 않음. 움직이는 물체 둘레를 매 프레임 불러도 됨
-	bool HasGround(double lon, double lat) const;                                       // 이 지점의 땅이 들어 있는지
-	bool AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info);     // Items().Add로 만든 물체를 움직이게 함. 물체가 너무 많으면(땅 포함 8192개) false
+	int32_t AddGround(double longitude, double latitude, double radius, bool hasBuildings = true); // 이 둘레의 지형과 건물을 부딪히는 면으로 추가. 이미 넣은 타일은 건너뜀. 추가한 삼각형 수
+	void ExtendGround(double longitude, double latitude, double radius);                           // AddGround와 같지만 뒤에서 읽어 화면이 멈추지 않음. 움직이는 물체 둘레를 매 프레임 불러도 됨
+	bool HasGround(double longitude, double latitude) const;                                       // 이 지점의 땅이 들어 있는지
+	bool AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo& info);     // GetItems().Add로 만든 물체를 움직이게 함. 물체가 너무 많으면(땅 포함 8192개) false
 	void Remove(int32_t shapeId);
 	void Push(int32_t shapeId, const glm::vec3& velocityChange);                        // (동, 북, 위) m/s 만큼 속도를 바꿈
-	glm::vec3 Velocity(int32_t shapeId) const;
+	glm::vec3 GetVelocity(int32_t shapeId) const;
 	bool IsMoving(int32_t shapeId) const;                                               // 멈춰서 계산을 쉬고 있으면 false
 	void Update(double seconds, World::Objects& objects);                               // 계산한 위치를 물체에 반영. 계산 간격 사이의 위치는 앞뒤 결과를 이어서 구함
 	std::vector<ContactEvent> TakeContacts();                                           // 지난번 이후 닿거나 떨어진 물체들
@@ -66,7 +70,7 @@ public:
 	bool Jump(int32_t shapeId, float speed = 4.5f);                                     // 땅을 딛고 있을 때만 뛰고 true
 	void PlaceCharacter(int32_t shapeId, const glm::dvec3& feet);                       // 바로 옮김
 	CharacterState GetCharacter(int32_t shapeId) const;                                 // 화면에 보이는 위치 기준
-	double lastMilliseconds = 0.0;                                                      // 지난 계산에 걸린 시간
+	double m_lastMilliseconds = 0.0;                                                      // 지난 계산에 걸린 시간
 
 private:
 	struct Simulation; // Jolt 자료

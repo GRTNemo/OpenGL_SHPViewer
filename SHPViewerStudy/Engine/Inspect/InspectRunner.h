@@ -14,8 +14,9 @@
 class InspectRunner
 {
 public:
-	struct Pose { std::string name; double lon = 0, lat = 0, height = 0, heading = 0, tilt = 0, waitSeconds = 20; };
-	struct Hooks {
+	struct Pose { std::string name; double longitude = 0, latitude = 0, height = 0, heading = 0, tilt = 0, waitSeconds = 20; };
+	struct Hooks
+	{
 		std::function<void(const Pose&)> setCamera;
 		std::function<bool()>            isIdle;        // 읽기·내려받기가 끝났는지
 		std::function<void()>            render;        // 한 프레임 강제로 그리기
@@ -24,7 +25,7 @@ public:
 	};
 
 	bool Start(const std::wstring& commandLine, Hooks hooks); // 명령줄에 /inspect가 없으면 false
-	const std::filesystem::path& OutFolder() const { return m_outDir; }
+	const std::filesystem::path& GetOutFolder() const { return m_outDir; }
 	bool IsActive() const { return m_isActive; }
 	void Tick();             // 타이머마다 호출
 	void CaptureIfNeeded();  // 화면 교체 직전 호출

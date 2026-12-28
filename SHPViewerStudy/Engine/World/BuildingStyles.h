@@ -9,7 +9,8 @@
 namespace World
 {
 	// 원본 DBF에서 읽은 건물 속성 중 색칠에 쓰는 것. 0은 자료 없음
-	struct BuildingFacts {
+	struct BuildingFacts
+	{
 		uint16_t year = 0;      // 사용승인 연도
 		uint16_t floors = 0;    // 지상 층수
 		uint8_t  structure = 0; // 구조 코드 두 자리
@@ -26,18 +27,18 @@ namespace World
 
 		// ---- 속성으로 색칠하고 거르기 ----
 		void SetField(BuildingField field);
-		BuildingField Field() const { return m_field; }
-		const std::vector<Class>& Classes() const { return m_classes; }   // 범례. 높이로 칠할 때 마지막은 "추정한 높이"
+		BuildingField GetField() const { return m_field; }
+		const std::vector<Class>& GetClasses() const { return m_classes; }   // 범례. 높이로 칠할 때 마지막은 "추정한 높이"
 		void ShowClass(size_t index, bool isShown);
-		bool NeedsFacts() const { return m_field >= BuildingField::Year; }
+		bool NeedFacts() const { return m_field >= BuildingField::Year; }
 
 		// ---- 건물 하나씩 ----
-		static uint64_t Id(const BuildingRecord& record) { return static_cast<uint64_t>(record.sourceId) << 32 | record.recordId; } // 넓은 타일과 자세한 타일에서 같은 건물은 같은 번호
+		static uint64_t GetBuildingId(const BuildingRecord& record) { return static_cast<uint64_t>(record.sourceId) << 32 | record.recordId; } // 넓은 타일과 자세한 타일에서 같은 건물은 같은 번호
 		void SetColor(uint64_t building, const glm::u8vec3& color) { m_single[building] = glm::u8vec4(color, kSolid); m_revision++; }
 		void Hide(uint64_t building)  { m_single[building] = glm::u8vec4(0, 0, 0, kHidden); m_revision++; }
 		void Reset(uint64_t building) { m_single.erase(building); m_revision++; }
 		void ResetAll()               { m_single.clear(); m_revision++; }
-		bool IsHiddenAlone(const BuildingRecord& record) const { auto found = m_single.find(Id(record)); return found != m_single.end() && found->second.a == kHidden; } // 등급이 아니라 하나만 골라 숨겼는지
+		bool IsHiddenAlone(const BuildingRecord& record) const { auto found = m_single.find(GetBuildingId(record)); return found != m_single.end() && found->second.a == kHidden; } // 등급이 아니라 하나만 골라 숨겼는지
 		void ShowHidden()             { std::erase_if(m_single, [](const auto& item) { return item.second.a == kHidden; }); m_revision++; }
 
 		void Restore(const BuildingStyles& saved) { const uint32_t next = m_revision + 1; *this = saved; m_revision = next; } // 전에 복사해 둔 상태로
@@ -45,8 +46,8 @@ namespace World
 		// ---- 그리는 쪽에서 사용 ----
 		static constexpr uint8_t kDefault = 0, kHidden = 1, kHatched = 128, kSolid = 255; // 색의 네 번째 값
 		bool IsDefault() const { return m_field == BuildingField::None && m_single.empty(); }
-		uint32_t Revision() const { return m_revision; }                                  // 바뀔 때마다 커짐
-		glm::u8vec4 Style(const BuildingRecord& record, const BuildingFacts* facts) const; // facts: 아직 읽지 못했으면 nullptr
+		uint32_t GetRevision() const { return m_revision; }                                  // 바뀔 때마다 커짐
+		glm::u8vec4 GetStyle(const BuildingRecord& record, const BuildingFacts* facts) const; // facts: 아직 읽지 못했으면 nullptr
 		int32_t FindClass(const BuildingRecord& record, const BuildingFacts* facts) const; // 등급 번호. 없으면 -1
 
 	private:

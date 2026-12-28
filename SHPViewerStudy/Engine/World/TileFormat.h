@@ -15,7 +15,7 @@ namespace World
 {
 	enum class TileLayer : int32_t { Terrain = 1, Building = 2, WorldImage = 3, PolarImage = 4, PolarHeight = 5 }; // 3~5는 전 세계 타일 파일에만 있음
 
-	inline int64_t TileId(TileLayer layer, int32_t z, int32_t x, int32_t y)
+	inline int64_t GetTileId(TileLayer layer, int32_t z, int32_t x, int32_t y)
 	{
 		return (static_cast<int64_t>(layer) << 58) | (static_cast<int64_t>(z) << 52) | (static_cast<int64_t>(x) << 26) | y;
 	}
@@ -39,23 +39,26 @@ namespace World
 	inline uint16_t PackHeight(float height)    { return static_cast<uint16_t>(std::clamp(std::lround((height - kHeightBase) / kHeightStep), 0L, 65535L)); }
 	inline float    UnpackHeight(uint16_t value) { return value * kHeightStep + kHeightBase; }
 
-	struct TerrainTile {
+	struct TerrainTile
+	{
 		float   step = kHeightStep; // 높이 저장 단위. 파일에 따라 정해지며 저장하지 않음
-		float   Height(int32_t column, int32_t row) const { return At(column, row) * step + kHeightBase; }
+		float   GetHeight(int32_t column, int32_t row) const { return GetValue(column, row) * step + kHeightBase; }
 		uint8_t childMask = 0; // 자식 타일 존재 여부 (비트 0: 왼쪽 위, 1: 오른쪽 위, 2: 왼쪽 아래, 3: 오른쪽 아래)
 		std::vector<uint16_t> heights = std::vector<uint16_t>(kGridStride * kGridStride); // 북서쪽부터, 행 우선
-		uint16_t  At(int32_t column, int32_t row) const { return heights[(row + 1) * kGridStride + column + 1]; } // -1 ~ 65
-		uint16_t& At(int32_t column, int32_t row)       { return heights[(row + 1) * kGridStride + column + 1]; }
+		uint16_t  GetValue(int32_t column, int32_t row) const { return heights[(row + 1) * kGridStride + column + 1]; } // -1 ~ 65
+		uint16_t& GetValue(int32_t column, int32_t row)       { return heights[(row + 1) * kGridStride + column + 1]; }
 	};
 
 	// ---- 건물 타일: 바닥 외곽선과 지붕 삼각형만 저장하고 벽은 읽을 때 만든다 ----
-	struct BuildingTileHeader {
+	struct BuildingTileHeader
+	{
 		uint32_t version = 1;
 		uint32_t buildingCount = 0, vertexCount = 0, ringCount = 0, indexCount = 0;
 		float    range = 1.0f; // 좌표 32767이 나타내는 거리 (타일 한 변 = 1, 타일 중심 기준)
 	};
 	enum class HeightSource : uint8_t { Height = 0, Floors = 1, Estimated = 2 }; // 높이를 어디서 얻었는지
-	struct BuildingRecord {
+	struct BuildingRecord
+	{
 		uint32_t recordId;     // 원본 SHP/DBF 레코드 번호 (0부터)
 		uint16_t sourceId;     // source 테이블 번호
 		uint8_t  heightSource;
@@ -65,7 +68,8 @@ namespace World
 		float    height;       // 건물 높이
 		uint16_t vertexCount, ringCount, indexCount, reserved;
 	};
-	struct BuildingTile {
+	struct BuildingTile
+	{
 		BuildingTileHeader header;
 		std::vector<BuildingRecord> records;
 		std::vector<int16_t>  positions;  // x(동쪽), y(북쪽) 쌍

@@ -57,14 +57,14 @@ namespace
 			double low = 1e18, high = -1e18;
 			for (int32_t i = 0; i < shape.pointCount; i++) {
 				glm::dvec2 p; shape.Point(i, p.x, p.y);
-				points[i] = Geo::LonLatToTile(Geo::Tm5186().Inverse(p), World::kTerrainMaxZoom) * 64.0 - glm::dvec2(origin);
+				points[i] = Geo::LonLatToTile(Geo::GetTm5186().Inverse(p), World::kTerrainMaxZoom) * 64.0 - glm::dvec2(origin);
 				low = (std::min)(low, points[i].y); high = (std::max)(high, points[i].y);
 			}
 			int32_t first = (std::max)(0, static_cast<int32_t>(std::ceil(low))), last = (std::min)(height - 1, static_cast<int32_t>(std::floor(high)));
 			if (first > last) return;
 			crossings.resize(last - first + 1);
 			for (int32_t part = 0; part < shape.partCount; part++) {
-				for (int32_t i = shape.PartStart(part); i + 1 < shape.PartEnd(part); i++) {
+				for (int32_t i = shape.GetPartStart(part); i + 1 < shape.GetPartEnd(part); i++) {
 					glm::dvec2 a = points[i], b = points[i + 1];
 					if (a.y > b.y) std::swap(a, b);
 					for (int32_t row = (std::max)(first, static_cast<int32_t>(std::ceil(a.y))); row <= last && row < b.y; row++) crossings[row - first].push_back(a.x + (b.x - a.x) * (row - a.y) / (b.y - a.y));
@@ -152,22 +152,22 @@ namespace
 			// 휴전선 북쪽은 바다가 아니라 자료가 없는 땅이므로 열마다 가장 북쪽 육지 칸을 기억
 			m_north.assign(width, -1);
 			for (int32_t x = 0; x < width; x++) {
-				double lon = Geo::TileToLonLat(glm::dvec2(origin.x + x, origin.y) / 64.0, World::kTerrainMaxZoom).x;
-				if (lon < 126.55 || lon > 128.365) continue;
+				double longitude = Geo::TileToLonLat(glm::dvec2(origin.x + x, origin.y) / 64.0, World::kTerrainMaxZoom).x;
+				if (longitude < 126.55 || longitude > 128.365) continue;
 				for (int32_t row = 0; row < height; row++) if (m_cells[static_cast<size_t>(row) * width + x]) { m_north[x] = row; break; }
 				if (m_north[x] >= 0 && Geo::TileToLonLat(glm::dvec2(origin.x, origin.y + m_north[x]) / 64.0, World::kTerrainMaxZoom).y < 37.6) m_north[x] = -1; // 범위가 남쪽만 덮는 경우
 			}
 		}
 
 		bool IsLand(int32_t x, int32_t y) const { x -= origin.x; y -= origin.y; return x >= 0 && y >= 0 && x < width && y < height && m_cells[static_cast<size_t>(y) * width + x]; }
-		int32_t NorthDistance(int32_t x, int32_t y) const { x -= origin.x; y -= origin.y; return x >= 0 && x < width && m_north[x] >= 0 && y < m_north[x] ? m_north[x] - y : 0; } // 휴전선에서 북쪽으로 몇 칸인지 (아니면 0)
+		int32_t GetNorthDistance(int32_t x, int32_t y) const { x -= origin.x; y -= origin.y; return x >= 0 && x < width && m_north[x] >= 0 && y < m_north[x] ? m_north[x] - y : 0; } // 휴전선에서 북쪽으로 몇 칸인지 (아니면 0)
 
 		static glm::dvec2 LonLat(int32_t x, int32_t y) { return Geo::TileToLonLat(glm::dvec2(x, y) / 64.0, World::kTerrainMaxZoom); }
 		// 휴전선 북쪽처럼 우리 자료가 없는 칸인지
 		bool IsForeign(int32_t x, int32_t y) const
 		{
 			if (IsLand(x, y)) return false;
-			if (NorthDistance(x, y) > 0) return true;
+			if (GetNorthDistance(x, y) > 0) return true;
 			glm::dvec2 p = LonLat(x, y);
 			return p.y > 37.3 && (!World::IsSouthKorea(p.x, p.y) || (p.y > 37.9 && m_elevation && m_elevation->At(p.x, p.y) > 10.0f)); // 휴전선 근처 행정구역 도형의 빈틈도 땅
 		}
@@ -325,7 +325,7 @@ namespace
 			glm::ivec2 cell = firstCell + glm::ivec2(x - kPadding, y - kPadding);
 			if (mask.IsLand(cell.x, cell.y) || (elevation.IsValid() && mask.IsForeign(cell.x, cell.y))) continue;
 			size_t i = static_cast<size_t>(y) * size + x;
-			int32_t north = mask.NorthDistance(cell.x, cell.y);
+			int32_t north = mask.GetNorthDistance(cell.x, cell.y);
 			grid[i] *= north > 0 ? (std::max)(0.0f, 1.0f - north / 200.0f) : 0.0f;
 			isFlat[i] = 0;
 		}
@@ -350,7 +350,7 @@ namespace
 		for (int32_t ty = 0; ty < kGroupTiles; ty++) for (int32_t tx = 0; tx < kGroupTiles; tx++) {
 			bool isUsed = false;
 			for (int32_t y = 0; y < 64 && !isUsed; y++) for (int32_t x = 0; x < 64; x++) {
-				const int32_t cellX = firstCell.x + tx * 64 + x, cellY = firstCell.y + ty * 64 + y, north = mask.NorthDistance(cellX, cellY);
+				const int32_t cellX = firstCell.x + tx * 64 + x, cellY = firstCell.y + ty * 64 + y, north = mask.GetNorthDistance(cellX, cellY);
 				if (mask.IsLand(cellX, cellY) || (north > 0 && north < 200)) { isUsed = true; break; }
 			}
 			if (!isUsed) continue;
@@ -380,7 +380,7 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 		ShapeFile file(path);
 		if (!file.isValid) throw std::runtime_error("등고선 파일을 읽을 수 없음: " + path.string());
 		store.SetSource(sourceId++, "contour", reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()), std::filesystem::file_size(path), std::filesystem::last_write_time(path).time_since_epoch().count(), file.Count());
-		auto toTile = [zoom](double x, double y) { return Geo::LonLatToTile(Geo::Tm5179().Inverse({ x, y }), zoom); };
+		auto toTile = [zoom](double x, double y) { return Geo::LonLatToTile(Geo::GetTm5179().Inverse({ x, y }), zoom); };
 		auto overlaps = [&](const double* box) { // 좌표축이 조금 기울어 있으므로 네 모서리로 비교
 			glm::dvec2 low(1e18), high(-1e18);
 			for (int k = 0; k < 4; k++) { glm::dvec2 p = toTile(box[(k & 1) * 2], box[(k >> 1) * 2 + 1]); low = glm::min(low, p); high = glm::max(high, p); }
@@ -396,7 +396,7 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 			float height = static_cast<float>(file.Number(static_cast<uint32_t>(record), field));
 			for (int32_t part = 0; part < shape.partCount; part++) {
 				line.clear();
-				for (int32_t i = shape.PartStart(part); i < shape.PartEnd(part); i++) {
+				for (int32_t i = shape.GetPartStart(part); i < shape.GetPartEnd(part); i++) {
 					glm::dvec2 p; shape.Point(i, p.x, p.y);
 					if (line.empty() || glm::dot(p - line.back(), p - line.back()) > 0.25) line.push_back(p);
 				}
@@ -463,9 +463,9 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 		ParallelFor(tiles.size(), options.threads, 16, [&](size_t i) {
 			World::TerrainTile tile;
 			glm::ivec2 t = tiles[i];
-			for (int32_t row = -1; row <= World::kGridSize; row++) for (int32_t column = -1; column <= World::kGridSize; column++) tile.At(column, row) = level->Vertex(t.x * 64 + column, t.y * 64 + row);
-			if (z < zoom) for (int32_t c = 0; c < 4; c++) { std::vector<uint8_t> unused; if (store.Get(World::TileId(World::TileLayer::Terrain, z + 1, t.x * 2 + (c & 1), t.y * 2 + (c >> 1)), unused)) tile.childMask |= 1 << c; }
-			store.Put(World::TileId(World::TileLayer::Terrain, z, t.x, t.y), World::EncodeTerrain(tile));
+			for (int32_t row = -1; row <= World::kGridSize; row++) for (int32_t column = -1; column <= World::kGridSize; column++) tile.GetValue(column, row) = level->Vertex(t.x * 64 + column, t.y * 64 + row);
+			if (z < zoom) for (int32_t c = 0; c < 4; c++) { std::vector<uint8_t> unused; if (store.Get(World::GetTileId(World::TileLayer::Terrain, z + 1, t.x * 2 + (c & 1), t.y * 2 + (c >> 1)), unused)) tile.childMask |= 1 << c; }
+			store.Put(World::GetTileId(World::TileLayer::Terrain, z, t.x, t.y), World::EncodeTerrain(tile));
 		});
 		printf("  줌 %d: %zu장\n", z, tiles.size());
 		if (parent) {

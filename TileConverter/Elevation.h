@@ -25,10 +25,10 @@ public:
 		return isOk;
 	}
 	bool IsValid() const { return !m_values.empty(); }
-	float At(double lon, double lat) const // 네 칸 사이를 보간, 바다는 0m
+	float At(double longitude, double latitude) const // 네 칸 사이를 보간, 바다는 0m
 	{
 		if (!IsValid()) return 0.0f;
-		double x = std::clamp((lon - m_west) / m_step - 0.5, 0.0, m_width - 1.001), y = std::clamp((m_north - lat) / m_step - 0.5, 0.0, m_height - 1.001);
+		double x = std::clamp((longitude - m_west) / m_step - 0.5, 0.0, m_width - 1.001), y = std::clamp((m_north - latitude) / m_step - 0.5, 0.0, m_height - 1.001);
 		int32_t column = static_cast<int32_t>(x), row = static_cast<int32_t>(y);
 		float u = static_cast<float>(x - column), v = static_cast<float>(y - row);
 		auto value = [&](int32_t c, int32_t r) { return (std::max)(m_values[static_cast<size_t>(r) * m_width + c], 0.0f); };

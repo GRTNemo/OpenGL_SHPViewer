@@ -54,8 +54,8 @@ class Lighthouse : public Content
 		World::Shape tower;
 		tower.kind = World::ShapeKind::Cylinder;
 		tower.size = { 20.0f, 20.0f, 80.0f };                      // 동서, 남북, 높이 (m)
-		tower.lonLat = { 129.0, 35.05, host.GroundHeight(129.0, 35.05) + 40.0 };
-		host.Items().Add(tower);
+		tower.lonLat = { 129.0, 35.05, host.GetGroundHeight(129.0, 35.05) + 40.0 };
+		host.GetItems().Add(tower);
 		host.FlyAround(129.0, 35.05, 800.0, 0.0, 60.0, 2.0);       // 2초 동안 날아가서 바라봄
 		host.SetMessage(L"등대를 세웠습니다.");
 	}
@@ -70,14 +70,35 @@ static RegisterContent s_register(L"등대", L"바닷가에 등대를 세웁니�
 ```cpp
 void Start(ContentHost& host) override
 {
-	host.GetPhysics().Start(host.Scene(), kLon, kLat, PhysicsQuality::Game, true);
-	m_walker.Start(host, kLon, kLat, 180.0);                       // 그 자리에 세우고 카메라가 따라감
+	host.GetPhysics().Start(host.GetScene(), kLongitude, kLatitude, PhysicsQuality::Game, true);
+	m_walker.Start(host, kLongitude, kLatitude, 180.0);                       // 그 자리에 세우고 카메라가 따라감
 }
 void Update(ContentHost& host, double seconds) override { m_walker.Update(host, seconds); }
 void OnContact(ContentHost& host, const ContactEvent& contact) override { /* 감지 영역에 들어오거나 물체에 닿았을 때 */ }
 ```
 
-건물의 색을 바꾸거나 숨길 때는 `host.Styles()`를, 키보드는 `OnKey`와 `host.IsKeyDown`을 씁니다.
+건물의 색을 바꾸거나 숨길 때는 `host.GetStyles()`를, 키보드는 `OnKey`와 `host.IsKeyDown`을 씁니다.
+
+## 코드 규칙
+
+새 코드도 처음 만든 SHP 편집 화면의 코드와 같은 규칙을 씁니다.
+
+| 대상 | 규칙 | 예 |
+|---|---|---|
+| 클래스, 함수 | 대문자로 시작. 함수는 동사로 시작하고, 값을 돌려주면 `Get`, 참·거짓이면 `Is`·`Has` | `BuildQuadTree`, `GetCenter`, `IsInUIPanel` |
+| 클래스의 멤버 변수 | `m_`로 시작. 공개된 것도 같음 | `m_visibleNodeIds` |
+| 구조체의 멤버 변수 | 접두사 없음 | `recordId` |
+| 참·거짓 변수 | `is`, `has`로 시작 | `m_isUpdatePicking` |
+| 지역 변수, 매개변수 | 소문자로 시작하고 뜻이 드러나게 풀어 씀. 한 글자는 반복 번호 `i`, `j`와 좌표 `x`, `y`, `z`만 | `childNodeId`, `longitude` |
+| 콜백 | `on`으로 시작 | `onGotoLayer`, `m_onStop` |
+| 상수 | `k`로 시작 | `kTerrainMaxZoom` |
+| 정수 | 크기를 적은 형식 | `int32_t`, `uint8_t` |
+| 셰이더 | 유니폼 `u_`, 단계 사이로 넘기는 값 `v_`, 정점 입력 `input~`, 결과 `fragColor` | `u_viewProjection` |
+| 중괄호 | 클래스, 구조체, 함수는 다음 줄. `if`, `for`는 같은 줄 | |
+| 주석 | 한글. 함수 정의 바로 위에 하는 일을 한 줄로, 멤버 변수와 선언은 오른쪽에 짧게 | `// 데이터 삽입` |
+| 줄 | 한 줄에 한 문장. 나란한 선언의 이름, `=`, 주석은 세로로 맞춤 | |
+
+3D 지도는 예전 편집 화면과 이름이 겹치지 않게 `World` 이름공간에 둡니다. 경도와 위도를 함께 담은 값은 `lonLat`이라고 씁니다.
 
 ## 자동 검사
 

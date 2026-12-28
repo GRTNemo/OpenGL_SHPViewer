@@ -237,7 +237,7 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
     DrawDebugRect(hitPoint, 10.0f);
 
     glDisable(GL_SCISSOR_TEST);           // UI 패널 제외한 영역에만 그리기 설정 해제
-    PerfStats::Get().tileMemoryBytes = m_mapManager.GetMemoryBytes();
+    PerfStats::Get().m_tileMemoryBytes = m_mapManager.GetMemoryBytes();
     PerfStats::Get().EndFrame();
     if (m_beforeSwap) m_beforeSwap();
     eglSwapBuffers(m_display, m_surface); // 화면에 그려진 결과 출력 (더블 버퍼링에서 백 버퍼와 프론트 버퍼 교체, 실제로는 GPU가 알아서 최적화해서 처리)

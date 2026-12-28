@@ -32,10 +32,10 @@ namespace World
 			sqlite3_stmt* m_select = nullptr;
 		};
 
-		double TileMeters(const TileKey& key)
+		double GetTileMeters(const TileKey& key)
 		{
-			double lat = Geo::TileToLonLat({ key.x + 0.5, key.y + 0.5 }, key.z).y;
-			return 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(lat * Geo::kDegToRad) / std::ldexp(1.0, key.z);
+			double latitude = Geo::TileToLonLat({ key.x + 0.5, key.y + 0.5 }, key.z).y;
+			return 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(latitude * Geo::kDegToRad) / std::ldexp(1.0, key.z);
 		}
 	}
 
@@ -45,22 +45,22 @@ namespace World
 		return [database, world](const TileKey& key) -> std::unique_ptr<TerrainData> {
 			auto data = std::make_unique<TerrainData>();
 			// 넓은 줌은 우리나라와 이웃 나라를 합쳐 둔 전 세계 파일을 먼저 찾음
-			const int64_t id = TileId(TileLayer::Terrain, key.z, key.x, key.y);
+			const int64_t id = GetTileId(TileLayer::Terrain, key.z, key.x, key.y);
 			auto decode = [&](const uint8_t* bytes, size_t size) { return DecodeTerrain(bytes, size, data->tile); };
 			if (world->Read(id, decode)) data->tile.step = key.z <= kWorldTerrainMaxZoom ? kWorldHeightStep : kHeightStep;
 			else if (!database->Read(id, decode)) return nullptr;
 			const float step = data->tile.step;
-			const float cell = static_cast<float>(TileMeters(key) / (kGridSize - 1));
+			const float cell = static_cast<float>(GetTileMeters(key) / (kGridSize - 1));
 			data->normals.resize(kGridSize * kGridSize * 2);
 			uint16_t low = 65535, high = 0;
 			for (int32_t row = 0; row < kGridSize; row++) for (int32_t column = 0; column < kGridSize; column++) {
-				float east  = (static_cast<float>(data->tile.At(column - 1, row)) - data->tile.At(column + 1, row)) * step / (2.0f * cell);
-				float north = (static_cast<float>(data->tile.At(column, row + 1)) - data->tile.At(column, row - 1)) * step / (2.0f * cell);
+				float east  = (static_cast<float>(data->tile.GetValue(column - 1, row)) - data->tile.GetValue(column + 1, row)) * step / (2.0f * cell);
+				float north = (static_cast<float>(data->tile.GetValue(column, row + 1)) - data->tile.GetValue(column, row - 1)) * step / (2.0f * cell);
 				float scale = 1.0f / std::sqrt(east * east + north * north + 1.0f);
 				uint8_t* target = &data->normals[(static_cast<size_t>(row) * kGridSize + column) * 2];
 				target[0] = static_cast<uint8_t>(std::lround((east * scale * 0.5f + 0.5f) * 255.0f));
 				target[1] = static_cast<uint8_t>(std::lround((north * scale * 0.5f + 0.5f) * 255.0f));
-				uint16_t value = data->tile.At(column, row);
+				uint16_t value = data->tile.GetValue(column, row);
 				low = (std::min)(low, value); high = (std::max)(high, value);
 			}
 			data->minHeight = low * step + kHeightBase; data->maxHeight = high * step + kHeightBase;
@@ -123,8 +123,8 @@ namespace World
 		auto database = std::make_shared<TileDatabase>(utf8Path);
 		return [database](const TileKey& key) -> std::unique_ptr<BuildingData> {
 			auto data = std::make_unique<BuildingData>();
-			if (!database->Read(TileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, data->tile); })) return nullptr;
-			BuildBuildingMesh(*data, TileMeters(key));
+			if (!database->Read(GetTileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, data->tile); })) return nullptr;
+			BuildBuildingMesh(*data, GetTileMeters(key));
 			return data;
 		};
 	}
@@ -135,7 +135,7 @@ namespace World
 		return [database, read](const TileKey& key) {
 			BuildingTile tile;
 			auto facts = std::make_unique<std::vector<BuildingFacts>>();
-			if (database->Read(TileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, tile); })) *facts = read(tile.records);
+			if (database->Read(GetTileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, tile); })) *facts = read(tile.records);
 			return facts;
 		};
 	}
@@ -153,7 +153,7 @@ namespace World
 
 	bool ReadBlob(const std::string& utf8Path, TileLayer layer, const TileKey& key, std::vector<uint8_t>& bytes)
 	{
-		return TileDatabase(utf8Path).Read(TileId(layer, key.z, key.x, key.y), [&](const uint8_t* data, size_t size) { bytes.assign(data, data + size); return true; });
+		return TileDatabase(utf8Path).Read(GetTileId(layer, key.z, key.x, key.y), [&](const uint8_t* data, size_t size) { bytes.assign(data, data + size); return true; });
 	}
 
 	std::unique_ptr<ImageData> DecodeImage(const std::vector<uint8_t>& bytes)
@@ -186,7 +186,8 @@ namespace World
 	std::function<std::unique_ptr<ImageData>(const TileKey&)> MakeImageLoader(const std::wstring& apiKey, const std::string& utf8WorldPath, std::shared_ptr<Downloads> downloads)
 	{
 		// 스레드마다 연결을 하나 만들어 계속 사용 (타일마다 새로 연결하지 않음)
-		struct Connection {
+		struct Connection
+		{
 			HINTERNET session = nullptr, server = nullptr;
 			Connection()
 			{
@@ -200,7 +201,7 @@ namespace World
 		return [connection, apiKey, world, downloads](const TileKey& key) -> std::unique_ptr<ImageData> {
 			if (key.layer == static_cast<int32_t>(MapStyle::World)) {
 				std::unique_ptr<ImageData> image;
-				world->Read(TileId(TileLayer::WorldImage, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { image = DecodeImage(std::vector<uint8_t>(bytes, bytes + size)); return true; });
+				world->Read(GetTileId(TileLayer::WorldImage, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { image = DecodeImage(std::vector<uint8_t>(bytes, bytes + size)); return true; });
 				return image ? std::move(image) : std::make_unique<ImageData>();
 			}
 			const bool isSatellite = key.layer == static_cast<int32_t>(MapStyle::Satellite);
@@ -244,14 +245,14 @@ namespace World
 		m_hasWorldFile = !utf8WorldPath.empty();
 	}
 
-	float HeightReader::Height(double lon, double lat)
+	float HeightReader::GetHeight(double longitude, double latitude)
 	{
-		if (std::abs(lat) > 85.05) return 0.0f;
-		glm::dvec2 position = Geo::LonLatToTile({ lon, lat }, kTerrainMaxZoom);
+		if (std::abs(latitude) > 85.05) return 0.0f;
+		glm::dvec2 position = Geo::LonLatToTile({ longitude, latitude }, kTerrainMaxZoom);
 		if (m_tiles.size() > 256) m_tiles.clear();
-		for (TileKey key{ kTerrainMaxZoom, static_cast<int32_t>(std::floor(position.x)), static_cast<int32_t>(std::floor(position.y)) }; key.z >= 0; key = key.Parent()) {
-			auto found = m_tiles.find(key.Id());
-			if (found == m_tiles.end()) found = m_tiles.emplace(key.Id(), m_load(key)).first;
+		for (TileKey key{ kTerrainMaxZoom, static_cast<int32_t>(std::floor(position.x)), static_cast<int32_t>(std::floor(position.y)) }; key.z >= 0; key = key.GetParent()) {
+			auto found = m_tiles.find(key.GetId());
+			if (found == m_tiles.end()) found = m_tiles.emplace(key.GetId(), m_load(key)).first;
 			if (!found->second) { if (IsSeaTile(key, m_hasWorldFile)) return 0.0f; continue; }
 			double scale = std::ldexp(1.0, key.z - kTerrainMaxZoom);
 			return InterpolateHeight(found->second->tile, position.x * scale - key.x, position.y * scale - key.y);
@@ -264,9 +265,9 @@ namespace World
 		double gx = std::clamp(u, 0.0, 1.0) * (kGridSize - 1), gy = std::clamp(v, 0.0, 1.0) * (kGridSize - 1);
 		int32_t x = (std::min)(static_cast<int32_t>(gx), kGridSize - 2), y = (std::min)(static_cast<int32_t>(gy), kGridSize - 2);
 		float fu = static_cast<float>(gx - x), fv = static_cast<float>(gy - y);
-		float h00 = tile.Height(x, y), h11 = tile.Height(x + 1, y + 1);
-		if (fu >= fv) { float h10 = tile.Height(x + 1, y); return h00 + (h10 - h00) * fu + (h11 - h10) * fv; }
-		float h01 = tile.Height(x, y + 1);
+		float h00 = tile.GetHeight(x, y), h11 = tile.GetHeight(x + 1, y + 1);
+		if (fu >= fv) { float h10 = tile.GetHeight(x + 1, y); return h00 + (h10 - h00) * fu + (h11 - h10) * fv; }
+		float h01 = tile.GetHeight(x, y + 1);
 		return h00 + (h01 - h00) * fv + (h11 - h01) * fu;
 	}
 }

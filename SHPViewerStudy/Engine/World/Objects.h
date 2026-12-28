@@ -13,7 +13,8 @@ namespace World
 {
 	enum class ShapeKind { Box, Sphere, Cylinder, Cone };
 
-	struct Shape {
+	struct Shape
+	{
 		ShapeKind  kind = ShapeKind::Box;
 		glm::dvec3 lonLat{ 0.0 };                    // 가운데 위치. 높이는 해발(m)
 		glm::vec3  size{ 1.0f };                     // 동서, 남북, 위아래 길이(m)
@@ -21,14 +22,16 @@ namespace World
 		glm::vec4  color{ 1.0f };
 		bool       isVisible = true;
 	};
-	struct Line {
+	struct Line
+	{
 		std::vector<glm::dvec3> points;
 		bool      isOnGround = true;       // true면 점의 높이가 땅에서 잰 높이
 		float     width = 4.0f;            // 화면 픽셀
 		glm::vec4 color{ 1.0f };
 		bool      isAlwaysVisible = false; // true면 산이나 건물에 가려져도 보임
 	};
-	struct Label {
+	struct Label
+	{
 		std::wstring text;                 // 줄바꿈 가능
 		glm::dvec3 lonLat{ 0.0 };          // isOnScreen이면 화면 위치 (-1 ~ 1, 위가 +1)
 		bool      isOnScreen = false;

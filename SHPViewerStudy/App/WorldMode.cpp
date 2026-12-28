@@ -8,18 +8,18 @@ bool WorldMode::Initialize(const std::wstring& tileFile, const std::wstring& wor
 {
 	m_isReady = m_scene.Initialize(tileFile, worldFile, apiKey);
 	if (!m_isReady) return false;
-	m_attributes.Initialize(m_scene.TileFile(), shpFolder);
+	m_attributes.Initialize(m_scene.GetTileFile(), shpFolder);
 	if (m_attributes.HasSource()) m_scene.SetFactsReader([this](const std::vector<World::BuildingRecord>& records) { return m_attributes.ReadFacts(records); });
 	return m_isReady;
 }
 
-bool WorldMode::SurfaceUnder(CPoint point, glm::dvec3& world) const
+bool WorldMode::FindSurface(CPoint point, glm::dvec3& world) const
 {
 	double x, y; ToNdc(point, x, y);
 	World::PickResult pick = m_scene.Pick(x, y);
-	const World::WorldCamera& camera = const_cast<World::WorldScene&>(m_scene).Camera();
-	if (pick.isHit) { world = camera.eye + camera.Ray(x, y) * pick.distance; return true; }
-	return World::WorldCamera::HitSurface(const_cast<World::WorldScene&>(m_scene).Frame(), camera.eye, camera.Ray(x, y), 0.0, world);
+	const World::WorldCamera& camera = const_cast<World::WorldScene&>(m_scene).GetCamera();
+	if (pick.isHit) { world = camera.m_eye + camera.GetRay(x, y) * pick.distance; return true; }
+	return World::WorldCamera::HitSurface(const_cast<World::WorldScene&>(m_scene).GetFrame(), camera.m_eye, camera.GetRay(x, y), 0.0, world);
 }
 
 void WorldMode::OnButtonDown(bool isLeft, CPoint point)
@@ -27,16 +27,16 @@ void WorldMode::OnButtonDown(bool isLeft, CPoint point)
 	(isLeft ? m_isLeftDown : m_isRightDown) = true;
 	m_isDragged = false;
 	m_downPoint = m_lastPoint = point;
-	m_hasGrab = SurfaceUnder(point, m_grab);
+	m_hasGrab = FindSurface(point, m_grab);
 	if (!m_hasGrab) return;
-	m_grabLonLat = m_scene.Frame().ToLonLat(m_grab);
-	m_grabDistance = glm::length(m_grab - m_scene.Camera().eye);
+	m_grabLonLat = m_scene.GetFrame().ToLonLat(m_grab);
+	m_grabDistance = glm::length(m_grab - m_scene.GetCamera().m_eye);
 }
 
 void WorldMode::OnButtonUp(bool isLeft, CPoint point)
 {
 	bool& isDown = isLeft ? m_isLeftDown : m_isRightDown;
-	if (isDown && isLeft && !m_isDragged && onClick) { double x, y; ToNdc(point, x, y); onClick(m_scene.Pick(x, y)); }
+	if (isDown && isLeft && !m_isDragged && m_onClick) { double x, y; ToNdc(point, x, y); m_onClick(m_scene.Pick(x, y)); }
 	isDown = false;
 }
 
@@ -47,72 +47,72 @@ void WorldMode::OnMouseMove(CPoint point)
 	if (!m_isLeftDown && !m_isRightDown) return;
 	if (!m_isDragged && std::abs(point.x - m_downPoint.x) + std::abs(point.y - m_downPoint.y) < 5) return; // 손떨림은 클릭으로 봄
 	m_isDragged = true;
-	World::WorldCamera& camera = m_scene.Camera();
-	const World::WorldFrame& frame = m_scene.Frame();
+	World::WorldCamera& camera = m_scene.GetCamera();
+	const World::WorldFrame& frame = m_scene.GetFrame();
 	if (m_control == CameraControl::Locked) return;
 	if (m_control == CameraControl::LookAround) { // 풍경을 잡아끄는 느낌으로 제자리에서 돌아봄
-		double degrees = camera.fovY / m_height;
-		camera.heading -= delta.x * degrees;
-		camera.tilt = std::clamp(camera.tilt + delta.y * degrees, 20.0, 110.0);
+		double degrees = camera.m_fovY / m_height;
+		camera.m_heading -= delta.x * degrees;
+		camera.m_tilt = std::clamp(camera.m_tilt + delta.y * degrees, 20.0, 110.0);
 		camera.Update(frame);
-		m_scene.Redraw();
+		m_scene.ReDraw();
 		return;
 	}
 	if (m_control == CameraControl::Follow) { // 따라가는 물체를 가운데 두고 돌아봄. 위치는 ContentHost가 매 프레임 정함
-		camera.heading += delta.x * 0.25;
-		camera.tilt = std::clamp(camera.tilt - delta.y * 0.25, 10.0, 105.0);
+		camera.m_heading += delta.x * 0.25;
+		camera.m_tilt = std::clamp(camera.m_tilt - delta.y * 0.25, 10.0, 105.0);
 		return;
 	}
 	if (m_isLeftDown && m_hasGrab) { // 잡은 지점이 커서를 따라오게 이동
 		double x, y; ToNdc(point, x, y);
 		glm::dvec3 hit;
-		if (!World::WorldCamera::HitSurface(frame, camera.eye, camera.Ray(x, y), m_grabLonLat.z, hit)) return;
-		if (glm::length(hit - camera.eye) > (std::max)(m_grabDistance * 4.0, 200.0)) return; // 지평선 근처에서 갑자기 멀리 가지 않게
+		if (!World::WorldCamera::HitSurface(frame, camera.m_eye, camera.GetRay(x, y), m_grabLonLat.z, hit)) return;
+		if (glm::length(hit - camera.m_eye) > (std::max)(m_grabDistance * 4.0, 200.0)) return; // 지평선 근처에서 갑자기 멀리 가지 않게
 		glm::dvec3 lonLat = frame.ToLonLat(hit);
-		camera.lon += std::remainder(m_grabLonLat.x - lonLat.x, 360.0);
-		camera.lat += m_grabLonLat.y - lonLat.y;
+		camera.m_longitude += std::remainder(m_grabLonLat.x - lonLat.x, 360.0);
+		camera.m_latitude += m_grabLonLat.y - lonLat.y;
 		camera.Update(frame);
 	}
 	if (m_isRightDown && m_hasGrab) camera.Orbit(frame, m_grab, delta.x * 0.25, -delta.y * 0.25);
-	m_scene.Redraw();
+	m_scene.ReDraw();
 }
 
 void WorldMode::OnWheel(double steps, CPoint point)
 {
-	World::WorldCamera& camera = m_scene.Camera();
+	World::WorldCamera& camera = m_scene.GetCamera();
 	if (m_control == CameraControl::Locked) return;
-	if (m_control == CameraControl::LookAround) { camera.fovY = std::clamp(camera.fovY * std::pow(0.9, steps), 12.0, 60.0); m_scene.Redraw(); return; } // 망원경처럼 당겨 봄
-	if (m_control == CameraControl::Follow) { followDistance = std::clamp(followDistance * std::pow(0.85, steps), 2.0, 60.0); return; }
+	if (m_control == CameraControl::LookAround) { camera.m_fovY = std::clamp(camera.m_fovY * std::pow(0.9, steps), 12.0, 60.0); m_scene.ReDraw(); return; } // 망원경처럼 당겨 봄
+	if (m_control == CameraControl::Follow) { m_followDistance = std::clamp(m_followDistance * std::pow(0.85, steps), 2.0, 60.0); return; }
 	glm::dvec3 target;
-	if (!SurfaceUnder(point, target)) return;
-	double factor = std::pow(0.82, steps), distance = glm::length(target - camera.eye);
+	if (!FindSurface(point, target)) return;
+	double factor = std::pow(0.82, steps), distance = glm::length(target - camera.m_eye);
 	if (distance * factor < 4.0) return;
-	if (factor > 1.0 && camera.height * factor > (m_scene.Frame().isGlobe ? 3.0e7 : 2.0e6)) return;
-	camera.ZoomTo(m_scene.Frame(), target, factor);
-	m_scene.Redraw();
+	if (factor > 1.0 && camera.m_height * factor > (m_scene.GetFrame().m_isGlobe ? 3.0e7 : 2.0e6)) return;
+	camera.ZoomTo(m_scene.GetFrame(), target, factor);
+	m_scene.ReDraw();
 }
 
 void WorldMode::UpdateKeys(const KeyState& keys, double seconds)
 {
 	seconds = (std::min)(seconds, 0.1);
-	World::WorldCamera& camera = m_scene.Camera();
+	World::WorldCamera& camera = m_scene.GetCamera();
 	auto axis = [](bool plus, bool minus) { return (plus ? 1.0 : 0.0) - (minus ? 1.0 : 0.0); };
 	double right = axis(keys.keyD || keys.keyL, keys.keyA || keys.keyJ), forward = axis(keys.keyW || keys.keyI, keys.keyS || keys.keyK), up = axis(keys.keyF || keys.keyO, keys.keyR || keys.keyU);
 	double turn = axis(keys.keyE || keys.keyRight || keys.numPad6 || keys.numPad9, keys.keyQ || keys.keyLeft || keys.numPad4 || keys.numPad7), pitch = axis(keys.keyUp || keys.numPad8, keys.keyDown || keys.numPad5);
 	if (m_control == CameraControl::Locked) return;
-	if (m_control == CameraControl::Follow) { camera.heading += (axis(keys.keyE, keys.keyQ)) * 120.0 * seconds; return; } // 나머지 키는 콘텐츠가 씀
+	if (m_control == CameraControl::Follow) { camera.m_heading += (axis(keys.keyE, keys.keyQ)) * 120.0 * seconds; return; } // 나머지 키는 콘텐츠가 씀
 	if (m_control == CameraControl::LookAround) right = forward = up = 0.0;
 	if (right == 0.0 && forward == 0.0 && up == 0.0 && turn == 0.0 && pitch == 0.0) return;
-	double speed = (std::max)(camera.height - m_scene.GroundHeight(camera.lon, camera.lat), 15.0) * 1.2 * seconds; // 높이 있을수록 빠르게
-	camera.heading += turn * 60.0 * seconds;
-	camera.tilt = std::clamp(camera.tilt + pitch * 45.0 * seconds, 0.0, 120.0);
-	camera.Move(m_scene.Frame(), right * speed, forward * speed, up * speed);
-	m_scene.Redraw();
+	double speed = (std::max)(camera.m_height - m_scene.GetGroundHeight(camera.m_longitude, camera.m_latitude), 15.0) * 1.2 * seconds; // 높이 있을수록 빠르게
+	camera.m_heading += turn * 60.0 * seconds;
+	camera.m_tilt = std::clamp(camera.m_tilt + pitch * 45.0 * seconds, 0.0, 120.0);
+	camera.Move(m_scene.GetFrame(), right * speed, forward * speed, up * speed);
+	m_scene.ReDraw();
 }
 
 void WorldMode::SetControl(CameraControl control)
 {
-	if (m_control == CameraControl::LookAround) m_scene.Camera().fovY = 45.0;
+	if (m_control == CameraControl::LookAround) m_scene.GetCamera().m_fovY = 45.0;
 	m_control = control;
 	m_isLeftDown = m_isRightDown = false;
 }
@@ -133,8 +133,8 @@ std::string WorldMode::TestControl(const std::string& kind, double x0, double y0
 	auto toPoint = [&](double x, double y) { return CPoint(m_x + static_cast<int32_t>(x * m_width), static_cast<int32_t>(y * m_height)); };
 	CPoint from = toPoint(x0, y0), to = kind == "wheel" ? from : toPoint(x1, y1);
 	glm::dvec3 before;
-	if (!SurfaceUnder(from, before)) return kind + ": 시작 지점이 땅이 아님";
-	double startDistance = glm::length(before - m_scene.Camera().eye);
+	if (!FindSurface(from, before)) return kind + ": 시작 지점이 땅이 아님";
+	double startDistance = glm::length(before - m_scene.GetCamera().m_eye);
 	if (kind == "wheel") for (int32_t i = 0; i < static_cast<int32_t>(x1); i++) OnWheel(y1, from);
 	else {
 		OnButtonDown(kind == "drag", from);
@@ -142,11 +142,11 @@ std::string WorldMode::TestControl(const std::string& kind, double x0, double y0
 		OnButtonUp(kind == "drag", to);
 	}
 	// 처음 잡은 지점이 지금 화면 어디에 있는지: 돌리기와 확대는 제자리, 끌기는 커서 위치여야 함
-	const World::WorldCamera& camera = m_scene.Camera();
+	const World::WorldCamera& camera = m_scene.GetCamera();
 	double x, y; ToNdc(kind == "orbit" ? from : to, x, y);
-	glm::dvec3 toPointDirection = glm::normalize(before - camera.eye);
-	double angle = std::acos(std::clamp(glm::dot(toPointDirection, camera.Ray(x, y)), -1.0, 1.0));
+	glm::dvec3 toPointDirection = glm::normalize(before - camera.m_eye);
+	double angle = std::acos(std::clamp(glm::dot(toPointDirection, camera.GetRay(x, y)), -1.0, 1.0));
 	char text[256];
-	snprintf(text, sizeof(text), "%s: 어긋남 %.2f px, 거리 %.1f -> %.1f m, 방위 %.1f, 숙임 %.1f, 높이 %.1f", kind.c_str(), angle / glm::radians(camera.fovY) * m_height, startDistance, glm::length(before - camera.eye), camera.heading, camera.tilt, camera.height);
+	snprintf(text, sizeof(text), "%s: 어긋남 %.2f px, 거리 %.1f -> %.1f m, 방위 %.1f, 숙임 %.1f, 높이 %.1f", kind.c_str(), angle / glm::radians(camera.m_fovY) * m_height, startDistance, glm::length(before - camera.m_eye), camera.m_heading, camera.m_tilt, camera.m_height);
 	return text;
 }

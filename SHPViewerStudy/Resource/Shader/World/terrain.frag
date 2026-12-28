@@ -10,7 +10,7 @@ in vec2 v_waveUv;
 uniform sampler2D u_normals;
 uniform sampler2D u_image;
 uniform float u_hasImage;
-out vec4 o_color;
+out vec4 fragColor;
 
 // 물결의 기울기 (동쪽, 북쪽). 화면의 한 점보다 잘게 보이는 물결은 어른거리지 않게 없앰
 vec2 waveSlope()
@@ -50,5 +50,5 @@ void main()
 		color = mix(color, skyColor(reflected) * day, fresnel * (1.0 - 0.7 * u_sunColor.w));
 		color += u_sunColor.rgb * pow(max(dot(reflected, u_sunDirection.xyz), 0.0), 180.0) * 0.5 * visibility;
 	}
-	o_color = vec4(applyFog(color, v_position, up), 1.0);
+	fragColor = vec4(applyFog(color, v_position, up), 1.0);
 }

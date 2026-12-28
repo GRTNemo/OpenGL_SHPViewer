@@ -16,7 +16,7 @@ class CLegend : public CWnd
 {
 public:
     struct Row { std::wstring name; COLORREF color; bool isShown; bool isHatched; };
-    std::function<void(int32_t index, bool isShown)> onToggle;
+    std::function<void(int32_t index, bool isShown)> m_onToggle;
 
     bool Create(CWnd* parent, UINT id);
     void SetRows(std::vector<Row> rows) { m_rows = std::move(rows); Invalidate(); }

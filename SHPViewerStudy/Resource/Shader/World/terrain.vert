@@ -1,6 +1,6 @@
 #include "common.glsl"
 #include "patch.glsl"
-layout(location = 0) in vec3 a_grid;      // 타일 안 위치(0~1), z: 1이면 틈을 가리는 치마
+layout(location = 0) in vec3 inputGrid;      // 타일 안 위치(0~1), z: 1이면 틈을 가리는 치마
 uniform vec4  u_heightRect;               // 높이 타일 안에서 이 타일이 차지하는 위치(xy)와 크기(zw)
 uniform vec4  u_imageRect;                // 지도 그림 안에서 이 타일이 차지하는 위치와 크기
 uniform vec4  u_waveRect;                 // 물결 무늬 안에서 이 타일의 위치(xy)와 크기(z)
@@ -35,10 +35,10 @@ float terrainHeight(vec2 uv)
 void main()
 {
 	vec3 up;
-	vec3 position = placeOnTile(a_grid.xy, up);
-	vec2 heightUv = u_heightRect.xy + a_grid.xy * u_heightRect.zw;
+	vec3 position = placeOnTile(inputGrid.xy, up);
+	vec2 heightUv = u_heightRect.xy + inputGrid.xy * u_heightRect.zw;
 	float height = terrainHeight(heightUv);
-	position += up * (height - a_grid.z * u_skirt);
+	position += up * (height - inputGrid.z * u_skirt);
 #ifdef SHADOW
 	gl_Position = u_shadowMatrix * vec4(position, 1.0);
 #else
@@ -46,9 +46,9 @@ void main()
 	v_up = up;
 	v_east = u_points[5] - u_points[3];
 	v_heightUv = (heightUv * 64.0 + 0.5) / 65.0;
-	v_imageUv = u_imageRect.xy + a_grid.xy * u_imageRect.zw;
+	v_imageUv = u_imageRect.xy + inputGrid.xy * u_imageRect.zw;
 	v_height = height;
-	v_waveUv = u_waveRect.xy + a_grid.xy * u_waveRect.z;
+	v_waveUv = u_waveRect.xy + inputGrid.xy * u_waveRect.z;
 	gl_Position = u_viewProjection * vec4(position, 1.0);
 #endif
 }

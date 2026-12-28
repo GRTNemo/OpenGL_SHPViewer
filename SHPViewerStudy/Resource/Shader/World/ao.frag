@@ -3,7 +3,7 @@ uniform highp sampler2D u_depth;
 uniform vec4 u_view;    // 화면 크기(xy), 거리 1m에서 1m가 차지하는 픽셀(z), 깊이 범위가 0~1이면 1(w)
 uniform float u_radius; // 살펴보는 거리 (m)
 uniform float u_range;  // 이 거리까지만 (m)
-out vec4 o_color;
+out vec4 fragColor;
 
 vec3 positionAt(vec2 pixel)
 {
@@ -19,7 +19,7 @@ void main()
 	vec2 pixel = clamp(floor(gl_FragCoord.xy) * 2.0 + 1.0, vec2(1.0), u_view.xy - 2.0); // 이웃 픽셀이 화면 안에 있게 함
 	vec3 position = positionAt(pixel);
 	float distance = length(position);
-	o_color = vec4(1.0);
+	fragColor = vec4(1.0);
 	if (!(distance < u_range)) return;
 
 	// 가까운 쪽 이웃으로 면의 방향을 구해 건물 모서리에서 틀어지지 않게 함
@@ -43,5 +43,5 @@ void main()
 	}
 	float amount = clamp(sum / float(COUNT) * 2.2, 0.0, 0.75);
 	amount *= 1.0 - smoothstep(u_range * 0.6, u_range, distance);
-	o_color = vec4(vec3(1.0 - amount), 1.0);
+	fragColor = vec4(vec3(1.0 - amount), 1.0);
 }

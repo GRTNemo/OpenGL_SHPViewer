@@ -6,17 +6,17 @@
 
 namespace World
 {
-	glm::dvec3 SunDirection(double lon, double lat, double hour, int32_t dayOfYear)
+	glm::dvec3 GetSunDirection(double longitude, double latitude, double hour, int32_t dayOfYear)
 	{
-		lat *= Geo::kDegToRad;
+		latitude *= Geo::kDegToRad;
 		const double year = 2.0 * Geo::kPi * (dayOfYear - 81) / 364.0;
 		const double equation = 9.87 * std::sin(2.0 * year) - 7.53 * std::cos(year) - 1.5 * std::sin(year); // 균시차(분)
-		const double solarTime = hour - 9.0 + lon / 15.0 + equation / 60.0;
+		const double solarTime = hour - 9.0 + longitude / 15.0 + equation / 60.0;
 		const double hourAngle = (solarTime - 12.0) * 15.0 * Geo::kDegToRad;
 		const double declination = 23.44 * Geo::kDegToRad * std::sin(2.0 * Geo::kPi * (dayOfYear + 284) / 365.0);
 		return { -std::cos(declination) * std::sin(hourAngle),
-			std::cos(lat) * std::sin(declination) - std::sin(lat) * std::cos(declination) * std::cos(hourAngle),
-			std::sin(lat) * std::sin(declination) + std::cos(lat) * std::cos(declination) * std::cos(hourAngle) };
+			std::cos(latitude) * std::sin(declination) - std::sin(latitude) * std::cos(declination) * std::cos(hourAngle),
+			std::sin(latitude) * std::sin(declination) + std::cos(latitude) * std::cos(declination) * std::cos(hourAngle) };
 	}
 
 	void Sunlight::SetPoint(const std::string& tileFile, const glm::dvec3& lonLat, const BuildingStyles& styles)
@@ -66,7 +66,7 @@ namespace World
 		const double midnight = IsBuildingArea(glm::dvec2(m_point)) ? 0.0 : std::round((135.0 - m_point.x) / 15.0);
 		for (int32_t i = 0; i < 288; i++) {
 			const double from = midnight + i * kStep;
-			const glm::dvec3 sun = SunDirection(m_point.x, m_point.y, from + kStep * 0.5, dayOfYear);
+			const glm::dvec3 sun = GetSunDirection(m_point.x, m_point.y, from + kStep * 0.5, dayOfYear);
 			if (sun.z <= 0.0) continue;
 			const glm::dvec2 direction = glm::normalize(glm::dvec2(sun));
 			const double slope = sun.z / glm::length(glm::dvec2(sun)); // 1m 갈 때 올라가는 높이
@@ -87,7 +87,7 @@ namespace World
 			if (state != State::Building) for (double along = 20.0; along < 10000.0; along += (std::max)(10.0, along * 0.02)) {
 				const double height = m_point.z + along * slope + along * along / (2.0 * Geo::kSemiMajor); // 지구가 둥근 만큼 먼 땅은 낮아 보임
 				if (height > 3000.0) break;
-				if (heights.Height(m_point.x + direction.x * along / (metersPerDegree * cosLat), m_point.y + direction.y * along / metersPerDegree) > height) { state = State::Terrain; break; }
+				if (heights.GetHeight(m_point.x + direction.x * along / (metersPerDegree * cosLat), m_point.y + direction.y * along / metersPerDegree) > height) { state = State::Terrain; break; }
 			}
 			if (!result.spans.empty() && result.spans.back().state == state && from - result.spans.back().to < kStep * 0.5) result.spans.back().to = from + kStep;
 			else result.spans.push_back({ from, from + kStep, state });
@@ -95,14 +95,14 @@ namespace World
 		return result;
 	}
 
-	double SunlightResult::Hours(double from, double to, bool withEstimated) const
+	double SunlightResult::GetHours(double from, double to, bool withEstimated) const
 	{
 		double hours = 0.0;
 		for (const Span& span : spans) if (span.state == State::Sun || (withEstimated && span.state == State::Estimated)) hours += (std::max)(0.0, (std::min)(to, span.to) - (std::max)(from, span.from));
 		return hours;
 	}
 
-	double SunlightResult::Longest(double from, double to, bool withEstimated) const
+	double SunlightResult::GetLongest(double from, double to, bool withEstimated) const
 	{
 		double longest = 0.0, current = 0.0, last = 0.0;
 		for (const Span& span : spans) {

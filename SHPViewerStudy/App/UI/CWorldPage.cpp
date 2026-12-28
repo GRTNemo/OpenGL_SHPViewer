@@ -47,7 +47,7 @@ void CLegend::OnPaint()
 void CLegend::OnLButtonDown(UINT flags, CPoint point)
 {
     int32_t index = point.y / (std::max)(m_rowHeight, 1);
-    if (index >= 0 && index < static_cast<int32_t>(m_rows.size()) && onToggle) onToggle(index, !m_rows[index].isShown);
+    if (index >= 0 && index < static_cast<int32_t>(m_rows.size()) && m_onToggle) m_onToggle(index, !m_rows[index].isShown);
 }
 #pragma endregion
 
@@ -78,7 +78,7 @@ void CWorldPage::CreateTabControls()
     for (LPCTSTR name : { _T("건물 색: 기본"), _T("건물 색: 높이"), _T("건물 색: 용도"), _T("건물 색: 사용승인 연도"), _T("건물 색: 층수"), _T("건물 색: 구조"), _T("건물 색: 연면적") }) m_comboField.AddString(name); // BuildingField와 같은 순서
     m_comboField.SetCurSel(0);
     m_legend.Create(this, Legend);
-    m_legend.onToggle = [this](int32_t index, bool isShown) { if (m_callback.onChange) m_callback.onChange(Legend, index * 2 + (isShown ? 1 : 0)); };
+    m_legend.m_onToggle = [this](int32_t index, bool isShown) { if (m_callback.onChange) m_callback.onChange(Legend, index * 2 + (isShown ? 1 : 0)); };
     m_staticInfo.Create(_T(""), WS_CHILD | WS_VISIBLE | SS_LEFT, CRect(0, 0, 10, 10), this, Info);
     UpdateTimeText();
 }

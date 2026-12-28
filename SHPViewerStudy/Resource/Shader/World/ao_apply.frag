@@ -2,7 +2,7 @@
 uniform highp sampler2D u_depth;
 uniform sampler2D u_occlusion;
 uniform vec4 u_view;
-out vec4 o_color;
+out vec4 fragColor;
 
 float distanceAt(vec2 pixel)
 {
@@ -22,5 +22,5 @@ void main()
 		float w = 1.0 / (1e-4 + 0.03 / center + abs(distanceAt(vec2(cell) * 2.0 + 1.5) - center) / center);
 		sum += texelFetch(u_occlusion, cell, 0).r * w; weight += w;
 	}
-	o_color = vec4(vec3(sum / weight), 1.0);
+	fragColor = vec4(vec3(sum / weight), 1.0);
 }

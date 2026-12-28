@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <limits>
 #include <glm/gtc/type_ptr.hpp>
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
 
 #include "TimeDebug.h"
 #include "AppConfig.h"
@@ -76,6 +78,7 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
 	if (CView::OnCreate(lpCreateStruct) == -1) return -1;
 	DragAcceptFiles(TRUE); // 파일 드래그, 드롭 허용
+	ImmAssociateContext(m_hWnd, nullptr); // 한글 입력 상태에서도 W, A, S, D가 그대로 들어오게 함
 
 	// 3D 지도 타일이 있으면 3D 지도로 시작하고, 없으면 예전처럼 부산 SHP를 읽는다
 	std::wstring tileFile = AppConfig::Get("TileFile", L"TileData\\korea.tiles");
@@ -230,6 +233,8 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	bool isIdleDrawing = m_isIdleDrawing && std::chrono::steady_clock::now() - m_lastTime < std::chrono::milliseconds(50);
 	if (!isIdleDrawing) {
 		m_isIdleDrawing = false;
+		GUITHREADINFO state{ sizeof(state) }; // 메뉴가 열려 있으면 키를 뗀 것이 이 창에 오지 않음
+		if (GetGUIThreadInfo(GetCurrentThreadId(), &state) && (state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) { m_keyState = KeyState(); m_content.ReleaseKeys(); }
 		UpdateFrame();
 		Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
 	}
@@ -510,6 +515,7 @@ bool CSHPViewerStudyView::ConfirmDeleteObject()
 BOOL CSHPViewerStudyView::PreTranslateMessage(MSG* message)
 {
 	if (message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE && message->hwnd != m_hWnd && m_isWorldMode && m_measure.Current() != MeasureTool::Kind::None) { SetFocus(); OnKeyDown(VK_ESCAPE, 1, 0); return TRUE; }
+	if (message->message == WM_SYSKEYUP && message->hwnd == m_hWnd) OnKeyUp(static_cast<UINT>(message->wParam), 1, 0); // Alt를 누른 채 뗀 키
 	return CView::PreTranslateMessage(message);
 }
 

@@ -125,7 +125,7 @@ void ContentHost::Follow(int32_t shapeId, double lookHeight, double distance, do
 void ContentHost::UpdateFollow(double seconds)
 {
 	const World::Shape* shape = Items().GetShape(m_following.shapeId);
-	if (!shape) { m_following.shapeId = 0; return; }
+	if (!shape) { m_following.shapeId = 0; SetControl(CameraControl::Free); return; } // 따라가던 물체를 지움
 	const World::WorldCamera& camera = Scene().Camera();
 	// 계단이나 턱을 오를 때 화면이 튀지 않게 높이만 조금 늦게 따라감
 	double& height = m_following.baseHeight;

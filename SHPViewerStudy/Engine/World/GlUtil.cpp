@@ -1,6 +1,7 @@
 ﻿#include <pch.h>
 #include "World/GlUtil.h"
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <filesystem>
 
@@ -8,6 +9,8 @@ namespace World
 {
 	void Log(const std::string& text)
 	{
+		static std::mutex mutex; // 타일과 땅을 읽는 스레드에서도 부름
+		std::lock_guard lock(mutex);
 		OutputDebugStringA((text + "\n").c_str());
 		static std::ofstream file = [] { std::error_code error; std::filesystem::create_directories("TileData", error); return std::ofstream("TileData/viewer.log", std::ios::binary); }();
 		file << text << std::endl;

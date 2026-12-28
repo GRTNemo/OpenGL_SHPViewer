@@ -1,4 +1,5 @@
 ﻿#include <pch.h>
+#include <set>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -81,15 +82,36 @@ namespace
 			JPH::RVec3 place = manifold.GetWorldSpaceContactPointOn1(0);
 			float speed = (a.GetPointVelocity(place) - b.GetPointVelocity(place)).Dot(manifold.mWorldSpaceNormal);
 			std::lock_guard lock(m_mutex);
-			if (m_touching.emplace(JPH::SubShapeIDPair(a.GetID(), manifold.mSubShapeID1, b.GetID(), manifold.mSubShapeID2), std::make_pair(first, second)).second) Begin(first, second, speed, ToGlm(JPH::Vec3(place)));
+			const JPH::SubShapeIDPair pair(a.GetID(), manifold.mSubShapeID1, b.GetID(), manifold.mSubShapeID2);
+			m_ended.erase(pair); // 잠들었다 깨어나 그대로 닿아 있음
+			if (m_touching.emplace(pair, std::make_pair(first, second)).second) Begin(first, second, speed, ToGlm(JPH::Vec3(place)));
 		}
 		void OnContactRemoved(const JPH::SubShapeIDPair& pair) override
 		{
 			std::lock_guard lock(m_mutex);
-			auto found = m_touching.find(pair);
-			if (found == m_touching.end()) return;
-			End(found->second.first, found->second.second);
-			m_touching.erase(found);
+			if (m_touching.count(pair)) m_ended.insert(pair);
+		}
+		// 계산 한 번이 끝날 때마다 부름. Jolt는 물체가 멈춰 잠들 때도 접촉이 끝났다고 알리므로, 둘 다 잠든 동안은 닿은 것으로 두고 깨어난 뒤에도 접촉이 없을 때 떨어진 것으로 봄
+		void Settle()
+		{
+			std::lock_guard lock(m_mutex);
+			for (auto it = m_ended.begin(); it != m_ended.end();) {
+				const JPH::BodyID a = it->GetBody1ID(), b = it->GetBody2ID();
+				if (bodies->IsAdded(a) && bodies->IsAdded(b) && !bodies->IsActive(a) && !bodies->IsActive(b)) { ++it; continue; }
+				auto found = m_touching.find(*it);
+				if (found != m_touching.end()) { End(found->second.first, found->second.second); m_touching.erase(found); }
+				it = m_ended.erase(it);
+			}
+		}
+		// 캐릭터를 없앨 때는 Jolt가 접촉이 끝난 것을 알리지 않으므로 직접 끝냄
+		void Forget(int32_t character)
+		{
+			std::lock_guard lock(m_mutex);
+			for (auto it = m_walking.begin(); it != m_walking.end();) {
+				if (std::get<0>(it->first) != character) { ++it; continue; }
+				End(character, it->second);
+				it = m_walking.erase(it);
+			}
 		}
 
 		// 캐릭터와 물체의 접촉
@@ -133,6 +155,7 @@ namespace
 
 		std::mutex m_mutex;
 		std::map<JPH::SubShapeIDPair, std::pair<int32_t, int32_t>> m_touching;
+		std::set<JPH::SubShapeIDPair> m_ended;                   // 끝났다고 알려 왔지만 아직 확인하지 않았거나, 둘 다 잠들어 있는 접촉
 		std::map<WalkId, int32_t> m_walking;
 		std::map<std::pair<int32_t, int32_t>, int32_t> m_counts; // 두 물체 -> 닿은 면의 수
 		std::vector<Event> m_events;
@@ -277,12 +300,13 @@ struct Physics::Simulation
 		JPH::CharacterVirtual& body = *walker.body;
 		const float dt = static_cast<float>(step);
 		const JPH::Vec3 gravity = system.GetGravity(), up = JPH::Vec3::sAxisZ();
+		const float rise = (std::max)((walker.now - walker.before).GetZ() / dt, 0.0f); // 지난 계산에서 실제로 오른 속도
 		walker.before = walker.now;
 		body.UpdateGroundVelocity(); // 움직이는 물체 위에 서 있으면 함께 움직임
 		JPH::Vec3 ground = body.GetGroundVelocity();
 		const bool isOnGround = body.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && body.GetLinearVelocity().GetZ() - ground.GetZ() < 0.1f;
 		JPH::Vec3 wanted = body.CancelVelocityTowardsSteepSlopes(JPH::Vec3(walker.wanted.x, walker.wanted.y, 0.0f)); // 가파른 비탈로는 못 올라감
-		JPH::Vec3 velocity = isOnGround ? ground : up * body.GetLinearVelocity().GetZ();
+		JPH::Vec3 velocity = isOnGround ? ground : up * (std::min)(body.GetLinearVelocity().GetZ(), rise); // 머리가 막히면 바로 떨어짐
 		if (isOnGround && walker.jump > 0.0f) velocity += up * walker.jump;
 		walker.jump = 0.0f;
 		body.SetLinearVelocity(velocity + gravity * dt + wanted);
@@ -407,12 +431,13 @@ bool Physics::AddBody(int32_t shapeId, const World::Shape& shape, const BodyInfo
 void Physics::Remove(int32_t shapeId)
 {
 	if (!m_simulation) return;
-	m_simulation->walkers.erase(shapeId);
+	if (m_simulation->walkers.erase(shapeId)) m_simulation->contacts.Forget(shapeId);
 	auto found = m_simulation->bodies.find(shapeId);
 	if (found == m_simulation->bodies.end()) return;
 	JPH::BodyInterface& bodies = m_simulation->system.GetBodyInterface();
 	bodies.RemoveBody(found->second.id); bodies.DestroyBody(found->second.id);
 	m_simulation->bodies.erase(found);
+	m_simulation->contacts.Settle();
 }
 
 void Physics::Push(int32_t shapeId, const glm::vec3& velocityChange)
@@ -451,6 +476,7 @@ void Physics::Update(double seconds, World::Objects& objects)
 		const bool isLast = s.remaining < 2.0 * s.step;
 		if (isLast) for (auto& [shapeId, body] : s.bodies) if (!body.isSettled || bodies.IsActive(body.id)) Read(bodies, body.id, body.before);
 		JPH::EPhysicsUpdateError error = s.system.Update(static_cast<float>(s.step), 1, &s.memory, &s.jobs);
+		s.contacts.Settle();
 		if (error != JPH::EPhysicsUpdateError::None && !s.isErrorLogged) { s.isErrorLogged = true; World::Log("물리: 한꺼번에 맞닿은 물체가 너무 많아 일부 충돌을 계산하지 못함"); }
 		for (auto& [shapeId, walker] : s.walkers) s.StepWalker(walker);
 		if (isLast) for (auto& [shapeId, body] : s.bodies) {
@@ -562,7 +588,7 @@ CharacterState Physics::GetCharacter(int32_t shapeId) const
 	if (found == m_simulation->walkers.end()) return state;
 	const Simulation::Walker& walker = found->second;
 	state.feet = m_simulation->ToLonLat(ToGlm(walker.before + (walker.now - walker.before) * m_simulation->Blend()));
-	state.velocity = ToGlm(walker.body->GetLinearVelocity());
+	state.velocity = ToGlm(walker.now - walker.before) / static_cast<float>(m_simulation->step); // 벽에 막힌 만큼 뺀 실제 속도
 	state.isOnGround = walker.body->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
 	return state;
 }

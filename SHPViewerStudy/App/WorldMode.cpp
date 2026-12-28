@@ -7,7 +7,9 @@
 bool WorldMode::Initialize(const std::wstring& tileFile, const std::wstring& worldFile, const std::wstring& apiKey, const std::wstring& shpFolder)
 {
 	m_isReady = m_scene.Initialize(tileFile, worldFile, apiKey);
-	if (m_isReady) m_attributes.Initialize(m_scene.TileFile(), shpFolder);
+	if (!m_isReady) return false;
+	m_attributes.Initialize(m_scene.TileFile(), shpFolder);
+	if (m_attributes.HasSource()) m_scene.SetFactsReader([this](const std::vector<World::BuildingRecord>& records) { return m_attributes.ReadFacts(records); });
 	return m_isReady;
 }
 

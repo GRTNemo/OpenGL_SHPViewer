@@ -38,12 +38,72 @@ namespace World
 		sqlite3_finalize(select); sqlite3_close(db);
 	}
 
+	std::wstring BuildingAttributes::DbfPath(uint32_t sourceId) const
+	{
+		if (m_folder.empty() || sourceId >= m_sources.size() || m_sources[sourceId].empty()) return L"";
+		return (std::filesystem::path(m_folder) / m_sources[sourceId]).replace_extension(L".dbf").wstring();
+	}
+
+	std::vector<BuildingFacts> BuildingAttributes::ReadFacts(const std::vector<BuildingRecord>& records) const
+	{
+		std::vector<BuildingFacts> facts(records.size());
+		std::vector<uint32_t> order(records.size());
+		for (uint32_t i = 0; i < order.size(); i++) order[i] = i;
+		std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return BuildingStyles::Id(records[a]) < BuildingStyles::Id(records[b]); }); // 파일에 적힌 순서로 읽음
+		constexpr uint32_t kBlock = 256 << 10; // 가까이 있는 레코드는 한 번에 읽을 크기
+		std::vector<char> block;
+		for (size_t begin = 0; begin < order.size(); ) {
+			const uint32_t source = records[order[begin]].sourceId;
+			size_t end = begin;
+			while (end < order.size() && records[order[end]].sourceId == source) end++;
+			const std::wstring path = DbfPath(source);
+			std::ifstream file(path, std::ios::binary); // 편집 화면에서 저장할 수 있도록 타일 하나를 읽는 동안만 엶
+			uint8_t header[32];
+			if (path.empty() || !file.read(reinterpret_cast<char*>(header), 32)) { begin = end; continue; }
+			const uint32_t count = header[4] | (header[5] << 8) | (header[6] << 16) | (static_cast<uint32_t>(header[7]) << 24);
+			const uint32_t headerSize = header[8] | (header[9] << 8), recordSize = header[10] | (header[11] << 8);
+			if (headerSize < 33 || recordSize < 2) { begin = end; continue; }
+			std::vector<char> fields(headerSize - 32);
+			file.read(fields.data(), fields.size());
+			struct Column { const char* name; uint32_t offset = 0, width = 0; } columns[] = { { "USEAPR_DAY" }, { "GRND_FLR" }, { "STRCT_CD" }, { "TOTALAREA" } };
+			for (uint32_t i = 0, offset = 1; i + 32 <= fields.size() && fields[i] != 0x0D; i += 32) {
+				const uint32_t width = static_cast<uint8_t>(fields[i + 16]);
+				if (offset + width > recordSize) break;
+				for (Column& column : columns) if (strncmp(fields.data() + i, column.name, 11) == 0) { column.offset = offset; column.width = width; }
+				offset += width;
+			}
+			while (begin < end) {
+				const uint32_t first = records[order[begin]].recordId;
+				size_t stop = begin; // 이번에 함께 읽을 레코드
+				while (stop < end && static_cast<uint64_t>(records[order[stop]].recordId - first + 1) * recordSize <= kBlock) stop++;
+				stop = (std::max)(stop, begin + 1);
+				while (stop > begin && records[order[stop - 1]].recordId >= count) stop--; // 원본이 바뀌어 없어진 레코드
+				if (stop == begin) break;
+				block.resize(static_cast<size_t>(records[order[stop - 1]].recordId - first + 1) * recordSize);
+				file.clear();
+				file.seekg(static_cast<std::streamoff>(headerSize) + static_cast<std::streamoff>(first) * recordSize);
+				if (!file.read(block.data(), block.size())) break;
+				for (; begin < stop; begin++) {
+					const char* row = block.data() + static_cast<size_t>(records[order[begin]].recordId - first) * recordSize;
+					auto number = [&](const Column& column, size_t length) { return column.width ? std::strtod(std::string(row + column.offset, (std::min<size_t>)(column.width, length)).c_str(), nullptr) : 0.0; }; // 비었거나 ***이면 0
+					BuildingFacts& fact = facts[order[begin]];
+					const double year = number(columns[0], 4);
+					fact.year      = year >= 1800.0 && year <= 2100.0 ? static_cast<uint16_t>(year) : 0;
+					fact.floors    = static_cast<uint16_t>(std::clamp(number(columns[1], 32), 0.0, 1000.0));
+					fact.structure = static_cast<uint8_t>(std::clamp(number(columns[2], 2), 0.0, 99.0));
+					fact.totalArea = static_cast<float>(number(columns[3], 32));
+				}
+			}
+			begin = end;
+		}
+		return facts;
+	}
+
 	std::vector<std::pair<std::wstring, std::wstring>> BuildingAttributes::Read(const BuildingRecord& record) const
 	{
 		std::vector<std::pair<std::wstring, std::wstring>> result;
-		if (m_folder.empty() || record.sourceId >= m_sources.size() || m_sources[record.sourceId].empty()) return result;
-		std::filesystem::path path = std::filesystem::path(m_folder) / m_sources[record.sourceId];
-		path.replace_extension(L".dbf");
+		const std::filesystem::path path = DbfPath(record.sourceId);
+		if (path.empty()) return result;
 		std::ifstream file(path, std::ios::binary);
 		uint8_t header[32];
 		if (!file.read(reinterpret_cast<char*>(header), 32)) return result;

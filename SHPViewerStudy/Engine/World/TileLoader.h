@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "World/BuildingStyles.h"
 #include "World/TileFormat.h"
 #include "World/WorldFrame.h"
 
@@ -89,11 +90,11 @@ namespace World
 		int16_t  x, y;       // 타일 안 위치 (header.range 기준)
 		uint16_t height;     // 절대 높이 (PackHeight)
 		uint16_t above;      // 건물 바닥에서 잰 높이 (0.05m 단위)
-		int8_t   normal[3];
+		int8_t   normal[2];  // 벽이 바라보는 동·북 방향. 둘 다 0이면 지붕
 		uint8_t  random;     // 건물마다 다른 값 (색 변화)
-		uint16_t along;      // 벽을 따라 잰 거리 (0.1m 단위, 지붕은 0)
 		uint8_t  usage;      // 건물 용도 앞 두 자리
-		uint8_t  isRoof;
+		uint16_t along;      // 벽을 따라 잰 거리 (0.1m 단위, 지붕은 0)
+		uint16_t index;      // 타일 안 건물 번호 (건물별 색을 찾을 때 사용)
 	};
 	struct BuildingData {
 		BuildingTile tile;                 // 고르기·충돌 계산용 원본
@@ -105,6 +106,8 @@ namespace World
 
 	std::function<std::unique_ptr<TerrainData>(const TileKey&)>  MakeTerrainLoader(const std::string& utf8Path, const std::string& utf8WorldPath);
 	std::function<std::unique_ptr<BuildingData>(const TileKey&)> MakeBuildingLoader(const std::string& utf8Path);
+	using FactsReader = std::function<std::vector<BuildingFacts>(const std::vector<BuildingRecord>&)>; // 건물들의 속성을 원본에서 읽음. 여러 스레드가 함께 부름
+	std::function<std::unique_ptr<std::vector<BuildingFacts>>(const TileKey&)> MakeFactsLoader(const std::string& utf8Path, FactsReader read);
 	enum class MapStyle { Base, Satellite, World }; // TileKey.layer에 넣는 그림 종류. World는 world.tiles의 Blue Marble
 	class Downloads // 받는 중인 요청들. 프로그램을 끝낼 때 응답을 기다리지 않고 끊는다
 	{

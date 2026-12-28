@@ -84,12 +84,13 @@ namespace World
 			const float roof = record.ground + record.height;
 			const uint16_t roofHeight = PackHeight(roof), baseHeight = PackHeight(record.lowest - 0.5f); // 바닥 틈이 보이지 않게 조금 더 내림
 			const uint16_t roofAbove = static_cast<uint16_t>((std::min)(record.height / kHeightStep, 65535.0f));
+			const uint16_t number = static_cast<uint16_t>(&record - tile.records.data());
 			const uint8_t random = static_cast<uint8_t>((record.recordId * 2654435761u) >> 24);
 			data.minHeight = (std::min)(data.minHeight, record.lowest); data.maxHeight = (std::max)(data.maxHeight, roof);
 
 			// 지붕
 			uint32_t first = static_cast<uint32_t>(data.vertices.size());
-			for (uint32_t i = 0; i < record.vertexCount; i++) data.vertices.push_back({ position[i * 2], position[i * 2 + 1], roofHeight, roofAbove, { 0, 0, 127 }, random, 0, record.usage, 1 });
+			for (uint32_t i = 0; i < record.vertexCount; i++) data.vertices.push_back({ position[i * 2], position[i * 2 + 1], roofHeight, roofAbove, { 0, 0 }, random, record.usage, 0, number });
 			for (uint32_t i = 0; i < record.indexCount; i++) data.indices.push_back(first + tile.indices[index + i]);
 			// 벽: 바깥 고리는 반시계, 구멍은 시계 방향이라 진행 방향의 오른쪽이 항상 바깥
 			uint32_t start = 0;
@@ -105,10 +106,10 @@ namespace World
 					along += length * metersPerUnit;
 					uint16_t alongB = static_cast<uint16_t>((std::min)(along * 10.0f, 65535.0f));
 					uint32_t v = static_cast<uint32_t>(data.vertices.size());
-					data.vertices.push_back({ a[0], a[1], baseHeight, 0,         { nx, ny, 0 }, random, alongA, record.usage, 0 });
-					data.vertices.push_back({ b[0], b[1], baseHeight, 0,         { nx, ny, 0 }, random, alongB, record.usage, 0 });
-					data.vertices.push_back({ b[0], b[1], roofHeight, roofAbove, { nx, ny, 0 }, random, alongB, record.usage, 0 });
-					data.vertices.push_back({ a[0], a[1], roofHeight, roofAbove, { nx, ny, 0 }, random, alongA, record.usage, 0 });
+					data.vertices.push_back({ a[0], a[1], baseHeight, 0,         { nx, ny }, random, record.usage, alongA, number });
+					data.vertices.push_back({ b[0], b[1], baseHeight, 0,         { nx, ny }, random, record.usage, alongB, number });
+					data.vertices.push_back({ b[0], b[1], roofHeight, roofAbove, { nx, ny }, random, record.usage, alongB, number });
+					data.vertices.push_back({ a[0], a[1], roofHeight, roofAbove, { nx, ny }, random, record.usage, alongA, number });
 					data.indices.insert(data.indices.end(), { v, v + 1, v + 2, v, v + 2, v + 3 });
 				}
 				start += count;
@@ -125,6 +126,17 @@ namespace World
 			if (!database->Read(TileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, data->tile); })) return nullptr;
 			BuildBuildingMesh(*data, TileMeters(key));
 			return data;
+		};
+	}
+
+	std::function<std::unique_ptr<std::vector<BuildingFacts>>(const TileKey&)> MakeFactsLoader(const std::string& utf8Path, FactsReader read)
+	{
+		auto database = std::make_shared<TileDatabase>(utf8Path);
+		return [database, read](const TileKey& key) {
+			BuildingTile tile;
+			auto facts = std::make_unique<std::vector<BuildingFacts>>();
+			if (database->Read(TileId(TileLayer::Building, key.z, key.x, key.y), [&](const uint8_t* bytes, size_t size) { return DecodeBuildings(bytes, size, tile); })) *facts = read(tile.records);
+			return facts;
 		};
 	}
 

@@ -61,7 +61,7 @@ namespace World
 		void Shutdown();
 		void Render(int32_t x, int32_t y, int32_t width, int32_t height); // 창 안 그릴 영역
 		bool IsIdle() const { return m_isIdle; }                          // 보이는 타일을 모두 읽었는지
-		bool NeedsRedraw() const { return m_needsRedraw || !m_isIdle || !(m_camera == m_drawnCamera) || IsRetryTime() || m_objects.IsChanged(); }
+		bool NeedsRedraw() const { return m_needsRedraw || !m_isIdle || !(m_camera == m_drawnCamera) || IsRetryTime() || m_objects.IsChanged() || m_drawnStyles != m_styles.Revision(); }
 		void Redraw() { m_needsRedraw = true; }
 
 		WorldCamera&   Camera() { return m_camera; }
@@ -75,13 +75,16 @@ namespace World
 		PickResult Pick(double ndcX, double ndcY) const;        // 화면 위치(-1~1)에 보이는 지형·건물
 		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const;
 		void Select(const PickResult& pick);                    // 고른 건물 강조
+		BuildingStyles& Styles() { return m_styles; }           // 건물별 색·숨김. 바꾸면 다음 화면에 반영
+		void SetFactsReader(FactsReader read);                  // 사용승인 연도처럼 타일에 없는 속성을 읽는 방법
 		const std::string& TileFile() const { return m_tileFile; }
 		void ReloadBuildings(); // 타일 파일의 건물이 바뀌었을 때 다시 읽음
 		const std::string& WorldFile() const { return m_worldFile; }
 
 	private:
 		struct TerrainEntry  { std::unique_ptr<TerrainData> data; GLuint heights = 0, normals = 0; uint64_t used = 0; };
-		struct BuildingEntry { std::unique_ptr<BuildingData> data; GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; int64_t bytes = 0; uint64_t used = 0; };
+		struct BuildingEntry { std::unique_ptr<BuildingData> data; GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0; int32_t indexCount = 0; int64_t bytes = 0; uint64_t used = 0;
+			std::vector<BuildingFacts> facts; GLuint styles = 0; uint32_t stylesRevision = 0; }; // styles: 건물마다 한 칸인 색 그림. 모두 기본 색이면 0
 		struct ImageEntry    { GLuint texture = 0; int64_t bytes = 0; uint64_t used = 0; double failedAt = -1.0; };
 		struct NodeInfo      { TilePatch patch; uint64_t used = 0; };
 		struct DrawNode      { TileKey key; const TilePatch* patch; float distance; };
@@ -109,6 +112,8 @@ namespace World
 		bool CollectBuilding(const TileKey& key, const CullVolume& volume, std::vector<DrawNode>& nodes, bool isRequesting);
 		void DrawTerrain(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
 		void DrawBuildings(Program& program, const std::vector<DrawNode>& nodes, bool isShadow);
+		void UpdateStyles(BuildingEntry& entry);
+		void Release(BuildingEntry& entry);
 		void DrawSelection();
 		void DrawAmbient(int32_t width, int32_t height);
 		void SetPatch(Program& program, const TilePatch& patch);
@@ -131,11 +136,16 @@ namespace World
 		TileQueue<TerrainData>  m_terrainQueue;
 		TileQueue<BuildingData> m_buildingQueue;
 		TileQueue<ImageData>    m_imageQueue;
+		TileQueue<std::vector<BuildingFacts>> m_factsQueue;
+		FactsReader m_factsReader;
+		BuildingStyles m_styles;
+		uint32_t m_drawnStyles = 0; // 마지막으로 그린 색의 Revision
 		std::shared_ptr<Downloads> m_downloads;
 		double m_retryAt = -1.0; // 받지 못한 그림을 다시 받을 시각
 		std::vector<TileQueue<TerrainData>::Request>  m_terrainRequests;
 		std::vector<TileQueue<BuildingData>::Request> m_buildingRequests;
 		std::vector<TileQueue<ImageData>::Request>    m_imageRequests;
+		std::vector<TileQueue<std::vector<BuildingFacts>>::Request> m_factsRequests;
 		std::unordered_map<int64_t, TerrainEntry>  m_terrain;   // 파일에 없는 타일도 빈 항목으로 기억
 		std::unordered_map<int64_t, BuildingEntry> m_buildings;
 		std::unordered_map<int64_t, ImageEntry>    m_images;

@@ -95,11 +95,24 @@ namespace World
 	{
 		if (!m_isReady) return;
 		Select({});
-		m_buildingQueue.Stop();
-		for (auto& [id, entry] : m_buildings) { glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); }
+		m_buildingQueue.Stop(); m_factsQueue.Stop();
+		for (auto& [id, entry] : m_buildings) Release(entry);
 		m_buildings.clear(); m_buildingBytes = 0;
 		m_buildingQueue.Start(3, [this] { return MakeBuildingLoader(m_tileFile); });
+		SetFactsReader(m_factsReader);
 		Redraw();
+	}
+
+	void WorldScene::SetFactsReader(FactsReader read)
+	{
+		m_factsQueue.Stop();
+		m_factsReader = std::move(read);
+		if (m_factsReader) m_factsQueue.Start(4, [this] { return MakeFactsLoader(m_tileFile, m_factsReader); });
+	}
+
+	void WorldScene::Release(BuildingEntry& entry)
+	{
+		glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); glDeleteTextures(1, &entry.styles);
 	}
 
 	void WorldScene::Shutdown()
@@ -107,9 +120,9 @@ namespace World
 		if (!m_isReady) return;
 		m_isReady = false;
 		m_downloads->Cancel(); // 응답을 기다리느라 창이 늦게 닫히지 않게 함
-		m_terrainQueue.Stop(); m_buildingQueue.Stop(); m_imageQueue.Stop();
+		m_terrainQueue.Stop(); m_buildingQueue.Stop(); m_imageQueue.Stop(); m_factsQueue.Stop();
 		for (auto& [id, entry] : m_terrain)   { glDeleteTextures(1, &entry.heights); glDeleteTextures(1, &entry.normals); }
-		for (auto& [id, entry] : m_buildings) { glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); }
+		for (auto& [id, entry] : m_buildings) Release(entry);
 		for (auto& [id, entry] : m_images)    glDeleteTextures(1, &entry.texture);
 		m_terrain.clear(); m_buildings.clear(); m_images.clear(); m_patches.clear();
 		for (Grid& grid : m_grids) { glDeleteVertexArrays(1, &grid.vao); glDeleteBuffers(1, &grid.vertexBuffer); glDeleteBuffers(1, &grid.indexBuffer); }
@@ -221,14 +234,24 @@ namespace World
 			};
 			attribute(0, 2, GL_SHORT,          GL_TRUE,  offsetof(BuildingVertex, x));
 			attribute(1, 2, GL_UNSIGNED_SHORT, GL_FALSE, offsetof(BuildingVertex, height));
-			attribute(2, 4, GL_BYTE,           GL_FALSE, offsetof(BuildingVertex, normal));
-			attribute(3, 1, GL_UNSIGNED_SHORT, GL_FALSE, offsetof(BuildingVertex, along));
-			attribute(4, 2, GL_UNSIGNED_BYTE,  GL_FALSE, offsetof(BuildingVertex, usage));
+			attribute(2, 2, GL_BYTE,           GL_FALSE, offsetof(BuildingVertex, normal));
+			attribute(3, 2, GL_UNSIGNED_SHORT, GL_FALSE, offsetof(BuildingVertex, along)); // 벽을 따라 잰 거리, 건물 번호
+			attribute(4, 2, GL_UNSIGNED_BYTE,  GL_FALSE, offsetof(BuildingVertex, random));
 			glBindVertexArray(0);
 			entry.bytes = building->vertices.size() * sizeof(BuildingVertex) + building->indices.size() * 4;
 			m_buildingBytes += entry.bytes;
 			building->vertices = {}; building->indices = {}; // 화면용은 GPU에만 남기고, 외곽선은 고르기·충돌 계산용으로 남김
 			entry.data = std::move(building);
+		}
+
+		std::unique_ptr<std::vector<BuildingFacts>> facts;
+		while (Now() < end && m_factsQueue.TakeResult(key, facts)) {
+			auto found = m_buildings.find(key.Id());
+			if (found == m_buildings.end() || !found->second.data) continue; // 그사이 지워진 타일
+			facts->resize(found->second.data->tile.records.size());
+			found->second.facts = std::move(*facts);
+			found->second.stylesRevision = 0; // 색을 다시 정함
+			m_needsRedraw = true;
 		}
 
 		std::unique_ptr<ImageData> image;
@@ -266,7 +289,7 @@ namespace World
 		};
 		remove(m_images, [this] { return m_imageBytes > kImageBudget || m_images.size() > 20000; }, [this](ImageEntry& entry) { glDeleteTextures(1, &entry.texture); m_imageBytes -= entry.bytes; });
 		remove(m_terrain, [this] { return m_terrain.size() > kTerrainBudget; }, [](TerrainEntry& entry) { glDeleteTextures(1, &entry.heights); glDeleteTextures(1, &entry.normals); });
-		remove(m_buildings, [this] { return m_buildingBytes > kBuildingBudget || m_buildings.size() > 20000; }, [this](BuildingEntry& entry) { glDeleteVertexArrays(1, &entry.vao); glDeleteBuffers(1, &entry.vertexBuffer); glDeleteBuffers(1, &entry.indexBuffer); m_buildingBytes -= entry.bytes; });
+		remove(m_buildings, [this] { return m_buildingBytes > kBuildingBudget || m_buildings.size() > 20000; }, [this](BuildingEntry& entry) { Release(entry); m_buildingBytes -= entry.bytes; });
 		if (m_patches.size() > 20000) m_patches.clear(), m_visibleTerrain.clear(), m_visibleBuildings.clear();
 	}
 
@@ -422,6 +445,7 @@ namespace World
 		if (found != m_buildings.end()) {
 			if (isRequesting) found->second.used = m_frameNumber;
 			if (data) nodes.push_back({ key, &patch, distance });
+			if (data && isRequesting && m_styles.NeedsFacts() && m_factsReader && found->second.facts.empty()) m_factsRequests.push_back({ key, distance });
 			return true;
 		}
 		if (isRequesting) m_buildingRequests.push_back({ key, distance / static_cast<float>(patch.meters) });
@@ -700,15 +724,46 @@ namespace World
 		}
 	}
 
+	// 타일 안 건물마다 한 칸인 그림에 색을 적는다. 정점을 다시 만들지 않으므로 색을 바꿔도 금방 반영됨
+	void WorldScene::UpdateStyles(BuildingEntry& entry)
+	{
+		if (entry.stylesRevision == m_styles.Revision()) return;
+		entry.stylesRevision = m_styles.Revision();
+		const std::vector<BuildingRecord>& records = entry.data->tile.records;
+		constexpr size_t width = 256; // building.vert와 같은 값
+		std::vector<glm::u8vec4> colors;
+		if (!m_styles.IsDefault()) {
+			colors.resize((records.size() + width - 1) / width * width);
+			bool isDefault = true;
+			for (size_t i = 0; i < records.size(); i++) {
+				colors[i] = m_styles.Style(records[i], entry.facts.empty() ? nullptr : &entry.facts[i]);
+				isDefault &= colors[i].a == BuildingStyles::kDefault;
+			}
+			if (isDefault) colors.clear();
+		}
+		glDeleteTextures(1, &entry.styles); entry.styles = 0;
+		if (colors.empty()) return;
+		glGenTextures(1, &entry.styles); glBindTexture(GL_TEXTURE_2D, entry.styles);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, static_cast<GLsizei>(colors.size() / width));
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, static_cast<GLsizei>(colors.size() / width), GL_RGBA, GL_UNSIGNED_BYTE, colors.data());
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	}
+
 	void WorldScene::DrawBuildings(Program& program, const std::vector<DrawNode>& nodes, bool isShadow)
 	{
 		program.Use();
 		if (!isShadow) program.Set("u_shadowMap", 3);
+		program.Set("u_styles", 4);
+		glActiveTexture(GL_TEXTURE4);
 		for (const DrawNode& node : nodes) {
 			auto found = m_buildings.find(node.key.Id());
 			if (found == m_buildings.end() || !found->second.indexCount) continue;
 			SetPatch(program, *node.patch);
 			program.Set("u_range", found->second.data->tile.header.range);
+			UpdateStyles(found->second);
+			program.Set("u_hasStyles", found->second.styles ? 1 : 0);
+			glBindTexture(GL_TEXTURE_2D, found->second.styles ? found->second.styles : m_whiteTexture);
 			glBindVertexArray(found->second.vao);
 			glDrawElements(GL_TRIANGLES, found->second.indexCount, GL_UNSIGNED_INT, nullptr);
 			PerfStats::Get().AddDraw(GL_TRIANGLES, found->second.indexCount);
@@ -815,13 +870,15 @@ namespace World
 		m_viewVolume.planes[3] = glm::vec4(glm::normalize(glm::vec3(m_camera.forward * tangent - m_camera.up)), 0.0f);
 		m_viewVolume.planes[4] = glm::vec4(glm::vec3(m_camera.forward), 0.0f);
 
-		m_terrainRequests.clear(); m_buildingRequests.clear(); m_imageRequests.clear();
+		m_terrainRequests.clear(); m_buildingRequests.clear(); m_imageRequests.clear(); m_factsRequests.clear();
+		m_drawnStyles = m_styles.Revision();
 		SelectTerrain(m_viewVolume, m_visibleTerrain, true);
 		SelectBuildings(m_viewVolume, m_visibleBuildings, true);
-		m_isIdle = m_terrainRequests.empty() && m_buildingRequests.empty() && m_imageRequests.empty();
+		m_isIdle = m_terrainRequests.empty() && m_buildingRequests.empty() && m_imageRequests.empty() && m_factsRequests.empty();
 		m_terrainQueue.SetRequests(m_terrainRequests);
 		m_buildingQueue.SetRequests(m_buildingRequests);
 		m_imageQueue.SetRequests(m_imageRequests);
+		m_factsQueue.SetRequests(m_factsRequests);
 
 		UpdateSun();
 		UpdateProjection(width, height);
@@ -992,6 +1049,10 @@ namespace World
 				const BuildingRecord& record = data.tile.records[index];
 				const int16_t* position = &data.tile.positions[point * 2];
 				const double roof = record.ground + record.height, base = record.lowest - 0.5;
+				if (!m_styles.IsDefault() && m_styles.Style(record, found->second.facts.empty() ? nullptr : &found->second.facts[index]).a == BuildingStyles::kHidden) { // 숨긴 건물은 지나감
+					point += record.vertexCount; ring += record.ringCount;
+					continue;
+				}
 				double roofAt = std::abs(b.z - a.z) > 1e-9 ? (roof - a.z) / (b.z - a.z) : -1.0;
 				glm::dvec2 roofPoint = p0 + delta * roofAt;
 				bool isInside = false; uint32_t first = 0;

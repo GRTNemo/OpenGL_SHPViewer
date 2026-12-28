@@ -5,6 +5,7 @@ in vec3 v_normal;
 in vec3 v_up;
 in vec3 v_wall;
 flat in vec2 v_building;
+flat in vec4 v_style;
 out vec4 o_color;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -22,7 +23,15 @@ void main()
 	vec3 albedo = v_wall.z > 0.5 ? roof : wall;
 	vec3 glow = vec3(0.0);
 
-	if (v_wall.z < 0.5) {
+	if (v_style.a > 0.0) { // 색을 정한 건물은 범례와 견줄 수 있게 창문과 용도 색 없이 그림
+		albedo = v_style.rgb;
+		if (v_style.a < 0.75) { // 빗금: 추정한 값. 멀어서 줄이 안 보이면 평균 색
+			float stripe = (v_wall.x + v_wall.y) / 5.0, width = fwidth(stripe);
+			float light = 1.0 - smoothstep(0.2 - width, 0.2 + width, abs(fract(stripe) - 0.5));
+			albedo = mix(albedo, vec3(0.95), 0.6 * mix(light, 0.4, smoothstep(0.3, 0.8, width)));
+		}
+	}
+	else if (v_wall.z < 0.5) {
 		// 창문: 층 높이 3.3m, 간격 약 3m. 멀어서 한 칸이 몇 픽셀 안 되면 평균 밝기로 바뀜
 		vec2 cell = vec2(v_wall.x / 3.0, v_wall.y / 3.3);
 		vec2 width = fwidth(cell);

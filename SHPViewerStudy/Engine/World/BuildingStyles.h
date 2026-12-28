@@ -1,0 +1,58 @@
+﻿#pragma once
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <glm/glm.hpp>
+#include <glm/gtc/type_precision.hpp>
+#include "World/TileFormat.h"
+
+namespace World
+{
+	// 원본 DBF에서 읽은 건물 속성 중 색칠에 쓰는 것. 0은 자료 없음
+	struct BuildingFacts {
+		uint16_t year = 0;      // 사용승인 연도
+		uint16_t floors = 0;    // 지상 층수
+		uint8_t  structure = 0; // 구조 코드 두 자리
+		float    totalArea = 0; // 연면적(m2)
+	};
+
+	enum class BuildingField { None, Height, Usage, Year, Floors, Structure, TotalArea };
+
+	// 건물마다 색을 입히거나 숨긴다. 속성으로 나눈 등급의 색과 건물 하나하나에 정한 색을 함께 다루며, 하나하나 정한 것이 앞선다
+	class BuildingStyles
+	{
+	public:
+		struct Class { std::wstring name; glm::u8vec3 color; bool isShown = true; };
+
+		// ---- 속성으로 색칠하고 거르기 ----
+		void SetField(BuildingField field);
+		BuildingField Field() const { return m_field; }
+		const std::vector<Class>& Classes() const { return m_classes; }   // 범례. 높이로 칠할 때 마지막은 "추정한 높이"
+		void ShowClass(size_t index, bool isShown);
+		bool NeedsFacts() const { return m_field >= BuildingField::Year; }
+
+		// ---- 건물 하나씩 ----
+		static uint64_t Id(const BuildingRecord& record) { return static_cast<uint64_t>(record.sourceId) << 32 | record.recordId; } // 넓은 타일과 자세한 타일에서 같은 건물은 같은 번호
+		void SetColor(uint64_t building, const glm::u8vec3& color) { m_single[building] = glm::u8vec4(color, kSolid); m_revision++; }
+		void Hide(uint64_t building)  { m_single[building] = glm::u8vec4(0, 0, 0, kHidden); m_revision++; }
+		void Reset(uint64_t building) { m_single.erase(building); m_revision++; }
+		void ResetAll()               { m_single.clear(); m_revision++; }
+		void ShowHidden()             { std::erase_if(m_single, [](const auto& item) { return item.second.a == kHidden; }); m_revision++; }
+
+		void Restore(const BuildingStyles& saved) { const uint32_t next = m_revision + 1; *this = saved; m_revision = next; } // 전에 복사해 둔 상태로
+
+		// ---- 그리는 쪽에서 사용 ----
+		static constexpr uint8_t kDefault = 0, kHidden = 1, kHatched = 128, kSolid = 255; // 색의 네 번째 값
+		bool IsDefault() const { return m_field == BuildingField::None && m_single.empty(); }
+		uint32_t Revision() const { return m_revision; }                                  // 바뀔 때마다 커짐
+		glm::u8vec4 Style(const BuildingRecord& record, const BuildingFacts* facts) const; // facts: 아직 읽지 못했으면 nullptr
+		int32_t FindClass(const BuildingRecord& record, const BuildingFacts* facts) const; // 등급 번호. 없으면 -1
+
+	private:
+		BuildingField m_field = BuildingField::None;
+		std::vector<Class> m_classes;
+		std::vector<float> m_limits; // 등급 사이의 경계값
+		std::unordered_map<uint64_t, glm::u8vec4> m_single;
+		uint32_t m_revision = 1;
+	};
+}

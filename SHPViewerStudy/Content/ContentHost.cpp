@@ -14,6 +14,7 @@ RegisterContent::RegisterContent(const wchar_t* name, const wchar_t* description
 World::WorldScene&    ContentHost::Scene()    { return m_world.Scene(); }
 World::WorldSettings& ContentHost::Settings() { return m_world.Scene().Settings(); }
 World::Objects&       ContentHost::Items()    { return m_world.Scene().Items(); }
+World::BuildingStyles& ContentHost::Styles() { return m_world.Scene().Styles(); }
 float ContentHost::GroundHeight(double lon, double lat) { return std::abs(lat) > 85.05 ? Scene().GroundHeight(lon, lat) : Scene().Heights().Height(lon, lat); }
 void ContentHost::SetControl(CameraControl control) { m_world.SetControl(control); }
 void ContentHost::SetMessage(const std::wstring& text) { if (onMessage) onMessage(text); }
@@ -27,6 +28,8 @@ bool ContentHost::Run(size_t index)
 	const World::WorldCamera& camera = Scene().Camera();
 	m_savedPose = { camera.lon, camera.lat, camera.height, camera.heading, camera.tilt };
 	m_savedSettings = Settings();
+	m_savedStyles = Styles();
+	Styles().Restore({});
 	SetMessage(ContentList()[index].description);
 	m_content = ContentList()[index].make();
 	Call([this] { m_content->Start(*this); Scene().ApplySettings(); });
@@ -64,6 +67,7 @@ void ContentHost::Stop()
 	m_world.SetControl(CameraControl::Free);
 	bool isGlobe = Settings().isGlobe; // 평면·지구 선택은 사용자가 바꾼 대로 둠
 	Settings() = m_savedSettings;
+	Styles().Restore(m_savedStyles);
 	Settings().isGlobe = isGlobe;
 	Apply(m_savedPose);
 	Scene().ApplySettings();

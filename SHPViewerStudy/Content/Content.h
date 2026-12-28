@@ -58,6 +58,7 @@ public:
 
 	// ---- 올리는 것과 물리 ----
 	World::Objects& Items();
+	World::BuildingStyles& Styles();                                  // 건물별 색·숨김. 콘텐츠를 시작할 때는 비어 있고, 끝나면 전 상태로 돌아감
 	Physics&        GetPhysics() { return m_physics; }
 
 	// ---- 왼쪽 패널 ----
@@ -88,5 +89,6 @@ private:
 	Physics m_physics;
 	Flight  m_flight;
 	World::WorldSettings m_savedSettings;
+	World::BuildingStyles m_savedStyles;
 	Pose    m_savedPose{};
 };

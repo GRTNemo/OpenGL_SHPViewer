@@ -41,6 +41,9 @@ BEGIN_MESSAGE_MAP(CSHPViewerStudyView, CView)
 	ON_WM_KEYUP()		// OnKeyUp
 	ON_WM_KILLFOCUS()	// OnKillFocus
 	ON_WM_CAPTURECHANGED()	// OnCaptureChanged
+	ON_WM_MOUSELEAVE()	// OnMouseLeave
+	ON_WM_LBUTTONDBLCLK()	// OnLButtonDblClk
+	ON_WM_RBUTTONDBLCLK()	// OnRButtonDblClk
 	ON_WM_DROPFILES()	// OnDropFiles
 	ON_COMMAND(ID_FILE_OPEN,        &CSHPViewerStudyView::OnFileOpenShp)   // Ctrl+O
 	ON_COMMAND(ID_FILE_SAVE,        &CSHPViewerStudyView::OnFileSaveLayer) // Ctrl+S
@@ -131,6 +134,8 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		startTime = std::chrono::steady_clock::now();
 		if (m_world.Initialize(tileFile, AppConfig::Get("WorldFile", L"TileData\\world.tiles"), AppConfig::GetVWorldKey(), AppConfig::Get("ShpFolder"))) {
 			// 클릭은 콘텐츠, 재는 도구 차례로 쓰고 둘 다 쓰지 않으면 건물 정보 표시
+			m_world.m_onMouse = [this](const MouseEvent& mouse) { return m_content.OnMouse(mouse); };
+			m_world.m_onPanel = [this](int32_t id) { m_content.OnPanel(id); };
 			m_world.m_onClick = [this](const World::PickResult& pick) { if (!m_content.OnClick(pick) && !m_measure.OnClick(pick)) ShowPickedInfo(pick); };
 			AddConfigLayers();
 			m_panelLeft.SelectTab(3); // 3D 지도 탭
@@ -372,9 +377,9 @@ void CSHPViewerStudyView::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	if (IsInUIPanel(point))  return; // UI 패널 위에서는 카메라가 반응하지 않도록 차단
 	if (m_isWorldMode) {
-		m_world.OnButtonDown(true, point);
-		SetCapture();
+		SetCapture(); // 콘텐츠가 알림 창을 띄우면 놓치므로 먼저 부름
 		SetFocus();
+		m_world.OnButtonDown(true, point);
 		return;
 	}
 	//if (m_uiState.isPickingMode)     { PickingObj(point); m_panelLeft.UpdatePickingInfo(m_hitPoint); } // 피킹 모드
@@ -416,9 +421,9 @@ void CSHPViewerStudyView::OnRButtonDown(UINT nFlags, CPoint point)
 {
 	if (IsInUIPanel(point))  return;
 	if (m_isWorldMode) {
-		m_world.OnButtonDown(false, point);
 		SetCapture();
 		SetFocus();
+		m_world.OnButtonDown(false, point);
 		return;
 	}
 	if (m_uiState.isCameraThirdMode) {
@@ -448,7 +453,12 @@ void CSHPViewerStudyView::OnRButtonUp(UINT nFlags, CPoint point)
 // 마우스 이동
 void CSHPViewerStudyView::OnMouseMove(UINT nFlags, CPoint point)
 {
-	if (m_isWorldMode) { m_world.OnMouseMove(point); return; }
+	if (m_isWorldMode) {
+		TRACKMOUSEEVENT leave{ sizeof(leave), TME_LEAVE, m_hWnd, 0 }; // 지도 밖으로 나가면 OnMouseLeave
+		TrackMouseEvent(&leave);
+		m_world.OnMouseMove(point);
+		return;
+	}
 	//PickingObj(point); // 마우스 이동 시에도 피킹 체크
 	if (!m_isLButtonDragging && !m_isRButtonDragging) { 
 		if (!m_isUpdatePicking) { m_mouseClientPos = point; m_isUpdatePicking = true; }
@@ -825,6 +835,27 @@ void CSHPViewerStudyView::OnKillFocus(CWnd* pNewWnd)
 	CView::OnKillFocus(pNewWnd);
 }
 
+// 빠르게 두 번 누르면 두 번째 누름은 여기로 옴. 3D 지도에서는 보통 누름과 같게 함
+void CSHPViewerStudyView::OnLButtonDblClk(UINT nFlags, CPoint point)
+{
+	if (m_isWorldMode) OnLButtonDown(nFlags, point);
+	else CView::OnLButtonDblClk(nFlags, point);
+}
+
+// 오른쪽 버튼을 빠르게 두 번 누름
+void CSHPViewerStudyView::OnRButtonDblClk(UINT nFlags, CPoint point)
+{
+	if (m_isWorldMode) OnRButtonDown(nFlags, point);
+	else CView::OnRButtonDblClk(nFlags, point);
+}
+
+// 커서가 지도 밖으로 나가면 단추 강조를 없앰
+void CSHPViewerStudyView::OnMouseLeave()
+{
+	if (m_isWorldMode && m_world.IsReady()) m_world.OnLeave();
+	CView::OnMouseLeave();
+}
+
 // 끌던 중에 마우스를 놓치면 끌기를 끝냄
 void CSHPViewerStudyView::OnCaptureChanged(CWnd* pWnd)
 {
@@ -1178,6 +1209,15 @@ void CSHPViewerStudyView::StartInspect()
 				m_content.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "run") { // 콘텐츠 시간을 몇 초 진행
 				for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0);
+			}
+			if (values[0] == "mouse" && values.size() >= 4) // down, up, rdown, rup, move, wheel, cancel과 화면 위치 -1~1, 휠 칸 수
+				m_world.TestMouse(values[1], std::stod(values[2]), std::stod(values[3]), values.size() > 4 ? std::stod(values[4]) : 0.0);
+			if (values[0] == "pointat" && values.size() >= 4) { // 화면 위치 -1~1이 가리키는, 해발이 그 값인 곳
+				glm::dvec3 lonLat;
+				const bool isHit = m_content.GetPointAt({ std::stof(values[1]), std::stof(values[2]) }, std::stod(values[3]), lonLat);
+				char text[128];
+				sprintf_s(text, "pointat: %s %.6f %.6f %.1f", isHit ? "hit" : "none", isHit ? lonLat.x : 0.0, isHit ? lonLat.y : 0.0, isHit ? lonLat.z : 0.0);
+				World::Log(text);
 			}
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1
 				World::PickResult pick = m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2]));

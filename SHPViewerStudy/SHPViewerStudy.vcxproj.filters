@@ -49,6 +49,9 @@
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Resource\Shader\World\panel.frag">
+      <Filter>Resource\Shader\World</Filter>
+    </None>
     <None Include="Resource\Shader\World\label.frag">
       <Filter>Resource\Shader\World</Filter>
     </None>

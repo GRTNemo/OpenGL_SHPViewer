@@ -9,6 +9,22 @@
 class WorldMode;
 class ContentHost;
 
+// 마우스로 한 일
+enum class MouseAction {
+	Down,   // 버튼을 누름
+	Up,     // 버튼을 뗌
+	Move,   // 움직임
+	Wheel,  // 휠을 굴림
+	Cancel  // 다른 창으로 옮기는 등으로 누르고 있던 마우스를 놓침. Up 대신 옴
+};
+struct MouseEvent
+{
+	MouseAction action = MouseAction::Move;
+	bool      isLeft = true;     // 왼쪽 버튼인지 (Down, Up, Cancel)
+	double    wheel  = 0.0;      // 굴린 칸 수. 위로 굴리면 양수 (Wheel)
+	glm::vec2 position{ 0.0f };  // 화면 위치 (-1 ~ 1, 위가 +1)
+};
+
 // 지도 위에서 돌아가는 콘텐츠 하나. 새 콘텐츠는 이 클래스를 물려받은 .cpp 파일을 Content 폴더에 하나 추가하고
 // 끝에 RegisterContent를 적으면 "콘텐츠" 탭 목록에 나타난다. 엔진 쪽 코드는 고치지 않는다
 class Content
@@ -18,6 +34,10 @@ public:
 	virtual void Start(ContentHost& host) = 0;                                               // 시작 단추를 눌렀을 때
 	virtual void Update(ContentHost& host, double seconds) {}                                // 매 프레임. seconds: 지난 시간
 	virtual bool OnClick(ContentHost& host, const World::PickResult& pick) { return false; } // 지도를 눌렀을 때. true면 건물 정보 창을 열지 않음
+	// 지도 위에서 마우스를 쓸 때마다. true면 카메라가 움직이지 않음. Down에서 true면 뗄 때까지 콘텐츠가 가져가고 OnClick도 부르지 않음
+	// 이 안에서 알림 창을 띄우면 그 사이에 Cancel이 올 수 있음
+	virtual bool OnMouse(ContentHost& host, const MouseEvent& mouse) { return false; }
+	virtual void OnPanel(ContentHost& host, int32_t id) {}                                   // 화면에 붙인 단추(World::Panel의 isButton)를 눌렀을 때
 	// 키를 누르거나 뗐을 때. 글자는 'E', 그 밖에는 VK_SPACE처럼. 누르고 있는 동안은 host.IsKeyDown으로 확인
 	virtual void OnKey(ContentHost& host, int32_t key, bool isDown) {}
 	virtual void OnContact(ContentHost& host, const ContactEvent& contact) {}                // 물체끼리 닿거나 떨어졌을 때, 감지 영역에 들어오거나 나갔을 때
@@ -98,6 +118,13 @@ public:
 	bool IsKeyDown(int32_t key) const { return key >= 0 && key < 256 && m_isKeyDown[key]; }
 	glm::dvec2 GetMoveInput() const; // WASD나 화살표 키로 가려는 쪽 (오른쪽, 앞). 길이 0 또는 1
 
+	// ---- 마우스 ----
+	bool IsMouseDown(bool isLeft = true) const { return m_isMouseDown[isLeft ? 0 : 1]; }
+	glm::vec2 GetMousePosition() const { return m_mousePosition; }    // 화면 위치 (-1 ~ 1, 위가 +1). 화면 단추를 누르고 있는 동안에는 바뀌지 않음
+	int32_t PickShape(const glm::vec2& position);                     // 그 화면 위치에 보이는 물체의 번호. 산이나 건물에 가렸거나 없으면 0
+	// 그 화면 위치가 가리키는, 높이가 해발 height(m)인 곳. 하늘을 가리키면 false
+	bool GetPointAt(const glm::vec2& position, double height, glm::dvec3& lonLat);
+
 	// ---- 왼쪽 패널 ----
 	void SetMessage(const std::wstring& text);
 	void SetButtons(const std::vector<std::wstring>& names); // 최대 5개
@@ -111,6 +138,8 @@ public:
 	bool OnClick(const World::PickResult& pick);
 	void OnButton(int32_t index);
 	void OnKey(int32_t key, bool isDown);
+	bool OnMouse(const MouseEvent& mouse); // 콘텐츠가 썼으면 true
+	void OnPanel(int32_t id);
 	void ReleaseKeys();     // 다른 창으로 옮겨 키를 뗀 것을 알 수 없을 때
 	// 검사 모드: 따라가는 물체가 그 지점에 닿을 때까지 카메라를 돌리며 W를 누름 (limit: 최대 초)
 	std::string TestWalk(double longitude, double latitude, double limit);
@@ -166,6 +195,8 @@ private:
 	Flight    m_flight;                       // 날아가는 카메라
 	Following m_following;                    // 따라다니는 카메라
 	bool      m_isKeyDown[256]  = {};         // 키 번호마다 누르고 있는지
+	bool      m_isMouseDown[2]  = {};         // 왼쪽, 오른쪽 버튼을 누르고 있는지
+	glm::vec2 m_mousePosition{ 0.0f };        // 마지막 마우스 위치 (-1 ~ 1)
 	World::WorldSettings  m_savedSettings;    // 콘텐츠를 시작하기 전의 지도 설정
 	World::BuildingStyles m_savedStyles;      // 콘텐츠를 시작하기 전의 건물 색·숨김
 	Pose      m_savedPose{};                  // 콘텐츠를 시작하기 전의 카메라

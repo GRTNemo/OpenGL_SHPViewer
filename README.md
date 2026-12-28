@@ -63,7 +63,7 @@ class Lighthouse : public Content
 static RegisterContent s_register("lighthouse", L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); });
 ```
 
-`ContentHost`가 카메라, 땅 높이, 거리와 방위, 물체·선·글자, 물리, 왼쪽 패널의 글과 단추를 제공합니다. 끝내면 물체와 카메라, 지도 설정을 시작 전으로 되돌립니다. 물리를 쓰는 본보기는 `RollingBall.cpp`입니다.
+`ContentHost`가 카메라, 땅 높이, 거리와 방위, 물체·선·글자, 화면에 붙인 단추, 마우스와 키보드, 물리, 왼쪽 패널의 글과 단추를 제공합니다. 끝내면 물체와 카메라, 지도 설정을 시작 전으로 되돌립니다. 물리를 쓰는 본보기는 `RollingBall.cpp`입니다.
 
 첫 번째 값 `"lighthouse"`는 바뀌지 않는 이름입니다. 시작하기 전에 고를 설정은 마지막에 적고 `host.GetOption`으로 읽습니다. 고른 번호를 돌려줍니다.
 
@@ -71,6 +71,37 @@ static RegisterContent s_register("lighthouse", L"등대", L"바닷가에 등대
 static RegisterContent s_register("lighthouse", L"등대", L"바닷가에 등대를 세웁니다.", [] { return std::make_unique<Lighthouse>(); },
 	{ { "size", L"크기", { L"작게", L"크게" } } });          // host.GetOption("size")가 0 또는 1
 ```
+
+### 화면 위 단추와 마우스
+
+`World::Panel` 하나로 글을 담는 판, 누르는 단추, 채워지는 막대를 만듭니다. `position`은 화면 위치(-1 ~ 1), `offset`과 `size`는 픽셀이라 창 크기가 바뀌어도 모서리에서 같은 거리에 있습니다.
+
+```cpp
+World::Panel button;
+button.position = { 1.0f, 1.0f };        // 오른쪽 위 모서리
+button.offset   = { -20.0f, -20.0f };    // 거기서 안쪽으로 20픽셀
+button.anchor   = { 1.0f, 1.0f };        // 상자의 오른쪽 위를 그 자리에 맞춤
+button.text     = L"다시 하기";
+button.isButton = true;
+m_restartButton = host.GetItems().Add(button);
+
+void OnPanel(ContentHost& host, int32_t id) override { if (id == m_restartButton) Restart(host); }
+```
+
+나중에 바꿀 때는 `host.GetItems().GetPanel(id)`로 `text`, `bar`(막대를 채운 비율), `isVisible` 등을 고칩니다.
+
+마우스는 화면 단추, 콘텐츠, 카메라 순서로 받습니다. `OnMouse`가 `true`를 돌려주면 카메라가 움직이지 않습니다. 누를 때 `true`를 돌려주면 뗄 때까지 콘텐츠가 가져가고 `OnClick`도 부르지 않습니다. 다른 창으로 옮기는 등으로 마우스를 놓치면 `Up` 대신 `Cancel`이 옵니다. 단추가 아닌 판도 누름을 막으므로, 뒤의 지도를 누르게 하려면 `isBlocking`을 끕니다.
+
+```cpp
+bool OnMouse(ContentHost& host, const MouseEvent& mouse) override
+{
+	if (mouse.action != MouseAction::Down) return false;
+	m_grabbed = host.PickShape(mouse.position);   // 커서 아래에 보이는 물체. 없으면 0
+	return m_grabbed != 0;
+}
+```
+
+`host.GetPointAt(position, height, lonLat)`은 커서가 가리키는 해발 `height`의 지점을 구합니다. 본보기는 공을 끌었다 놓아 쏘는 `RollingBall.cpp`입니다.
 
 ### 레이어와 지구 표현 켜고 끄기
 

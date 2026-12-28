@@ -28,9 +28,48 @@ bool WorldMode::FindSurface(CPoint point, glm::dvec3& world) const
 	return World::WorldCamera::HitSurface(const_cast<World::WorldScene&>(m_scene).GetFrame(), camera.m_eye, camera.GetRay(x, y), 0.0, world);
 }
 
-// 마우스 버튼 누름: 끌기의 기준이 되는 지점을 기억
+// 마우스로 한 일을 콘텐츠에 알림
+bool WorldMode::SendMouse(MouseAction action, bool isLeft, double wheel, CPoint point)
+{
+	if (!m_onMouse) return false;
+	double x, y;
+	ToNdc(point, x, y);
+	return m_onMouse({ action, isLeft, wheel, glm::vec2(x, y) });
+}
+
+// 커서 아래에서 누름을 받는 화면 상자
+int32_t WorldMode::FindPanel(CPoint point)
+{
+	double x, y;
+	ToNdc(point, x, y);
+	return m_scene.GetItems().FindPanel(glm::vec2(x, y), glm::vec2(m_width, m_height));
+}
+
+// 마우스를 놓치면 누르고 있던 것을 모두 취소함. 버튼을 떼면서 놓은 것이면 할 일이 없음
+void WorldMode::OnCancel()
+{
+	if (!IsDragging()) return;
+	m_isLeftDown = m_isRightDown = m_isTaken[0] = m_isTaken[1] = false;
+	m_pressedButton = 0;
+	m_scene.GetItems().SetActiveButtons(0, 0);
+	SendMouse(MouseAction::Cancel, true, 0.0, m_lastPoint);  // 누르지 않았던 버튼이면 ContentHost가 버림
+	SendMouse(MouseAction::Cancel, false, 0.0, m_lastPoint);
+}
+
+// 마우스 버튼 누름: 화면 단추, 콘텐츠, 카메라 순서로 받음. 카메라는 끌기의 기준이 되는 지점을 기억
 void WorldMode::OnButtonDown(bool isLeft, CPoint point)
 {
+	bool& isTaken = m_isTaken[isLeft ? 0 : 1];
+	m_lastPoint = point;
+	isTaken     = true;
+	if (const int32_t panel = FindPanel(point)) {
+		if (isLeft && m_scene.GetItems().GetPanel(panel)->isButton) m_pressedButton = panel;
+		m_scene.GetItems().SetActiveButtons(panel, m_pressedButton);
+		return;
+	}
+	if (SendMouse(MouseAction::Down, isLeft, 0.0, point) || !isTaken) return; // isTaken이 false면 콘텐츠가 알림 창을 띄워 마우스를 놓친 것
+	isTaken = false;
+
 	(isLeft ? m_isLeftDown : m_isRightDown) = true;
 	m_isDragged = false;
 	m_downPoint = m_lastPoint = point;
@@ -45,6 +84,15 @@ void WorldMode::OnButtonDown(bool isLeft, CPoint point)
 void WorldMode::OnButtonUp(bool isLeft, CPoint point)
 {
 	bool& isDown = isLeft ? m_isLeftDown : m_isRightDown;
+	m_isTaken[isLeft ? 0 : 1] = false;
+	if (isLeft && m_pressedButton) {
+		const int32_t button = m_pressedButton, under = FindPanel(point);
+		m_pressedButton = 0;
+		m_scene.GetItems().SetActiveButtons(under, 0);
+		if (under == button && m_onPanel) m_onPanel(button); // 누른 단추 위에서 떼야 누른 것
+		return;
+	}
+	if (SendMouse(MouseAction::Up, isLeft, 0.0, point)) { isDown = false; return; }
 	if (isDown && isLeft && !m_isDragged && m_onClick) {
 		double x, y;
 		ToNdc(point, x, y);
@@ -58,6 +106,8 @@ void WorldMode::OnMouseMove(CPoint point)
 {
 	CPoint delta = point - m_lastPoint;
 	m_lastPoint = point;
+	if (!m_isLeftDown && !m_isRightDown) m_scene.GetItems().SetActiveButtons(FindPanel(point), m_pressedButton);
+	if (m_pressedButton || SendMouse(MouseAction::Move, true, 0.0, point)) return;
 	if (!m_isLeftDown && !m_isRightDown) return;
 	if (!m_isDragged && std::abs(point.x - m_downPoint.x) + std::abs(point.y - m_downPoint.y) < 5) return; // 손떨림은 클릭으로 봄
 	m_isDragged = true;
@@ -99,6 +149,7 @@ void WorldMode::OnMouseMove(CPoint point)
 // 휠: 커서 아래 지점을 향해 확대·축소
 void WorldMode::OnWheel(double steps, CPoint point)
 {
+	if (SendMouse(MouseAction::Wheel, true, steps, point)) return;
 	World::WorldCamera& camera = m_scene.GetCamera();
 
 	// 콘텐츠가 카메라 조작을 제한한 경우
@@ -175,6 +226,19 @@ CString WorldMode::DescribePick(const World::PickResult& pick) const
 	text += _T("\n");
 	for (const auto& [name, value] : m_attributes.Read(pick.building)) text.AppendFormat(_T("%s: %s\n"), name.c_str(), value.c_str());
 	return text;
+}
+
+// 화면 위치를 창 좌표로 바꿔 실제 마우스 함수를 부름
+void WorldMode::TestMouse(const std::string& kind, double x, double y, double steps)
+{
+	const CPoint point(m_x + static_cast<int32_t>((x * 0.5 + 0.5) * m_width), static_cast<int32_t>((0.5 - y * 0.5) * m_height));
+	if (kind == "down")  OnButtonDown(true, point);
+	if (kind == "up")    OnButtonUp(true, point);
+	if (kind == "rdown") OnButtonDown(false, point);
+	if (kind == "rup")   OnButtonUp(false, point);
+	if (kind == "move")  OnMouseMove(point);
+	if (kind == "wheel") OnWheel(steps, point);
+	if (kind == "cancel") OnCancel();
 }
 
 // 마우스 조작을 흉내 내고 잡은 지점이 화면에서 얼마나 벗어났는지 잼

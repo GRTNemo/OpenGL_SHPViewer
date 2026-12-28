@@ -1,7 +1,8 @@
 ﻿#include <pch.h>
 #include "Content/Content.h"
 
-// 산에서 공 굴리기: 누른 자리에 공을 떨어뜨려 실제 지형을 따라 어디까지 굴러가는지 본다. 물리 기능을 쓰는 본보기
+// 산에서 공 굴리기: 누른 자리에 공을 떨어뜨려 실제 지형을 따라 어디까지 굴러가는지 본다. 공을 끌었다 놓으면 새총처럼 쏜다
+// 물리, 화면에 붙인 단추와 막대, 마우스로 물체를 잡는 본보기
 class RollingBall : public Content
 {
 	// 떨어뜨린 공 하나
@@ -19,9 +20,68 @@ class RollingBall : public Content
 	static constexpr double kGround    = 3500.0;                        // 땅을 넣는 둘레 (m)
 	static constexpr size_t kMaxBalls  = 1000;                          // 떨어뜨릴 수 있는 공의 수
 
+	static constexpr double kMaxSpeed  = 60.0;                          // 끝까지 끌었을 때 쏘는 속도 (m/s)
+
 	std::vector<Ball> m_balls;                        // 떨어뜨린 순서
 	PhysicsQuality m_quality = PhysicsQuality::Game;  // 단추로 바꾸는 계산 정밀도
 	double m_messageAfter    = 0.0;                   // 글을 다시 쓸 때까지 남은 시간 (초)
+	int32_t   m_dropButton = 0;                       // 화면 단추: 꼭대기에서 굴리기
+	int32_t   m_powerPanel = 0;                       // 화면 막대: 쏘는 세기
+	int32_t   m_aimedBall  = 0;                       // 끌고 있는 공의 물체 번호. 0이면 없음
+	int32_t   m_aimLine    = 0;                       // 쏠 방향을 그리는 선의 번호
+	glm::vec2 m_aimStart{ 0.0f };                     // 공을 잡은 화면 위치 (-1 ~ 1)
+	glm::vec3 m_aimVelocity{ 0.0f };                  // 놓으면 주는 속도 (동, 북, 위) m/s
+
+	// 화면 아래에 단추와 세기 막대를 붙임
+	void AddPanels(ContentHost& host)
+	{
+		World::Panel button;
+		button.position = { 0.0f, -1.0f };
+		button.offset   = { 0.0f, 24.0f };
+		button.anchor   = { 0.5f, 0.0f };
+		button.size     = { 220.0f, 52.0f };
+		button.color    = { 0.12f, 0.36f, 0.62f, 0.92f };
+		button.text     = L"꼭대기에서 굴리기";
+		button.isButton = true;
+		m_dropButton = host.GetItems().Add(button);
+
+		World::Panel power;
+		power.position  = { 0.0f, -1.0f };
+		power.offset    = { 0.0f, 92.0f };
+		power.anchor    = { 0.5f, 0.0f };
+		power.size      = { 320.0f, 34.0f };
+		power.barColor  = { 0.95f, 0.45f, 0.15f, 0.95f };
+		power.textSize  = 16.0f;
+		power.isVisible = false;
+		m_powerPanel = host.GetItems().Add(power);
+	}
+
+	// 끈 쪽의 반대로 쏠 속도를 정하고 선과 막대로 보임
+	void Aim(ContentHost& host, const glm::vec2& position)
+	{
+		const World::Shape* shape = host.GetItems().GetShape(m_aimedBall);
+		if (!shape) return;
+		const glm::dvec3 ball = shape->lonLat;
+		const World::WorldCamera& camera = host.GetScene().GetCamera();
+		const glm::vec2 pulled = (position - m_aimStart) * glm::vec2(camera.m_aspect, 1.0f);   // 가로와 세로의 1이 같은 길이가 되게 맞춤
+		const float power      = glm::clamp(glm::length(pulled) / 0.6f, 0.0f, 1.0f);           // 화면 높이의 30%를 끌면 가장 셈
+		const double heading   = camera.m_heading * Geo::kDegToRad + std::atan2(-pulled.x, -pulled.y); // 화면 위쪽이 카메라가 보는 방위
+		m_aimVelocity = glm::vec3(glm::dvec3(std::sin(heading) * 0.9, std::cos(heading) * 0.9, 0.44) * (power * kMaxSpeed)); // 26도 위로
+		if (World::Line* line = host.GetItems().GetLine(m_aimLine)) line->points = { ball, ContentHost::GetOffset(ball, glm::dvec3(m_aimVelocity) * 3.0) };
+		if (World::Panel* panel = host.GetItems().GetPanel(m_powerPanel)) {
+			panel->isVisible = true;
+			panel->bar       = power;
+			panel->text      = L"세기 " + std::to_wstring(static_cast<int32_t>(power * kMaxSpeed * 3.6)) + L" km/h";
+		}
+	}
+
+	// 조준을 끝냄
+	void EndAim(ContentHost& host)
+	{
+		host.GetItems().Remove(m_aimLine);
+		if (World::Panel* panel = host.GetItems().GetPanel(m_powerPanel)) panel->isVisible = false;
+		m_aimedBall = m_aimLine = 0;
+	}
 
 	// 공을 모두 치우고 물리 계산을 처음부터 시작
 	void StartPhysics(ContentHost& host)
@@ -31,7 +91,9 @@ class RollingBall : public Content
 		host.GetPhysics().Start(host.GetScene(), kLongitude, kLatitude, m_quality);
 		host.GetPhysics().AddGround(kLongitude, kLatitude, kGround);
 		host.SetButtons({ L"꼭대기에서 굴리기", L"공 100개", m_quality == PhysicsQuality::Game ? L"정밀 계산으로" : L"빠른 계산으로" });
-		host.SetMessage(L"지도를 누르면 그 자리에 지름 6m 공을 떨어뜨립니다.");
+		host.SetMessage(L"지도를 누르면 그 자리에 지름 6m 공을 떨어뜨립니다.\n공을 끌었다 놓으면 반대쪽으로 쏩니다.");
+		m_aimedBall = m_aimLine = 0;
+		AddPanels(host);
 	}
 
 	// 땅(height) 위 13m에서 공을 떨어뜨림
@@ -79,6 +141,34 @@ public:
 		StartPhysics(host);
 	}
 
+	// 공을 잡아 끌면 조준하고 놓으면 쏨. 공이 아닌 곳은 카메라가 움직이게 둠
+	bool OnMouse(ContentHost& host, const MouseEvent& mouse) override
+	{
+		if (mouse.action == MouseAction::Down && mouse.isLeft) {
+			const int32_t shape = host.PickShape(mouse.position);
+			if (!shape) return false;
+			World::Line line;
+			line.isOnGround      = false;
+			line.isAlwaysVisible = true;
+			line.color           = { 1.0f, 0.85f, 0.2f, 1.0f };
+			m_aimedBall = shape;
+			m_aimLine   = host.GetItems().Add(line);
+			m_aimStart  = mouse.position;
+			Aim(host, mouse.position);
+			return true;
+		}
+		if (!m_aimedBall) return false;
+		if (mouse.action == MouseAction::Move) Aim(host, mouse.position);
+		if (mouse.action == MouseAction::Up && mouse.isLeft) {
+			host.GetPhysics().Push(m_aimedBall, m_aimVelocity);
+			EndAim(host);
+		}
+		if (mouse.action == MouseAction::Cancel) EndAim(host); // 놓친 것이므로 쏘지 않음
+		return mouse.action != MouseAction::Wheel;
+	}
+
+	void OnPanel(ContentHost& host, int32_t id) override { if (id == m_dropButton) OnButton(host, 0); }
+
 	// 백운대에서 2300m 안을 누르면 그 자리에 공을 떨어뜨림
 	bool OnClick(ContentHost& host, const World::PickResult& pick) override
 	{
@@ -106,6 +196,7 @@ public:
 	// 공마다 거리와 속도를 재고, 마지막 공의 기록을 0.3초마다 보여 줌
 	void Update(ContentHost& host, double seconds) override
 	{
+		if (m_aimedBall) Aim(host, host.GetMousePosition()); // 굴러가는 공이면 선이 따라감
 		for (Ball& ball : m_balls) {
 			ball.isRolling = host.GetPhysics().IsMoving(ball.shape); // 멈춘 공도 다른 공에 맞으면 다시 구름
 			World::Shape* shape = ball.isRolling ? host.GetItems().GetShape(ball.shape) : nullptr;

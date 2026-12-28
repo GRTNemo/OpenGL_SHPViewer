@@ -203,6 +203,7 @@
     <None Include="Resource\Shader\World\label.frag" />
     <None Include="Resource\Shader\World\label.vert" />
     <None Include="Resource\Shader\World\line.vert" />
+    <None Include="Resource\Shader\World\panel.frag" />
     <None Include="Resource\Shader\World\object.frag" />
     <None Include="Resource\Shader\World\object.vert" />
     <None Include="Resource\Shader\World\pole.vert" />

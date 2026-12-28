@@ -1,0 +1,28 @@
+set content rolling-ball
+set run 3
+cam k0 126.97851382579117 37.659720858585516 900 200 62 8
+set pointat 0 -0.2 800
+set pointat 0 0.98 800
+set pointat 0 -0.2 1500
+set pointat 0 0.98 1500
+set mouse down 0 -0.89
+set mouse up 0 -0.89
+cam k1 126.97851382579117 37.659720858585516 900 200 62 8
+set mouse down -0.0086 0.1181
+set mouse move 0.25 -0.4
+cam k_aim 126.97851382579117 37.659720858585516 900 200 62 4
+set mouse cancel 0 0
+set run 0.4
+cam k_cancel 126.97851382579117 37.659720858585516 900 200 62 4
+set content -1
+set content rolling-ball
+set run 3
+cam k2 126.97851382579117 37.659720858585516 900 200 62 8
+set mouse down 0 -0.89
+set mouse up 0 -0.89
+cam k3 126.97851382579117 37.659720858585516 900 200 62 4
+set mouse down -0.0086 0.1181
+set mouse move 0.25 -0.4
+set mouse up 0.25 -0.4
+set run 1
+cam k_fly 126.97851382579117 37.659720858585516 900 200 62 4

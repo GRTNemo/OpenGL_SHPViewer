@@ -152,6 +152,52 @@ bool ContentHost::OnClick(const World::PickResult& pick)
 	return isUsed;
 }
 
+// 마우스 상태를 기억하고 콘텐츠에 알림. 콘텐츠를 시작하기 전에 누른 버튼을 뗀 것은 알리지 않음
+bool ContentHost::OnMouse(const MouseEvent& mouse)
+{
+	m_mousePosition = mouse.position;
+	bool& isDown = m_isMouseDown[mouse.isLeft ? 0 : 1];
+	const bool isReleased = mouse.action == MouseAction::Up || mouse.action == MouseAction::Cancel;
+	if (isReleased && !isDown) return false;
+	if (!m_content) return false;
+	if (mouse.action == MouseAction::Down) isDown = true;
+	if (isReleased) isDown = false;
+	bool isUsed = false;
+	Call([&] { isUsed = m_content->OnMouse(*this, mouse); });
+	return isUsed;
+}
+
+// 화면에 붙인 단추를 누른 것을 콘텐츠에 알림
+void ContentHost::OnPanel(int32_t id)
+{
+	if (m_content) Call([&] { m_content->OnPanel(*this, id); });
+}
+
+// 산이나 건물보다 가까이 있는 물체를 찾음
+int32_t ContentHost::PickShape(const glm::vec2& position)
+{
+	const World::PickResult pick = GetScene().Pick(position.x, position.y);
+	const World::WorldCamera& camera = GetScene().GetCamera();
+	double distance = pick.isHit ? pick.distance : 1.0e9;
+	return GetItems().FindShape(GetScene().GetFrame(), camera.m_eye, camera.GetRay(position.x, position.y), distance);
+}
+
+// 커서의 광선이 그 높이의 면과 만나는 곳
+bool ContentHost::GetPointAt(const glm::vec2& position, double height, glm::dvec3& lonLat)
+{
+	const World::WorldCamera& camera = GetScene().GetCamera();
+	const World::WorldFrame& frame = GetScene().GetFrame();
+	const glm::dvec3 ray = camera.GetRay(position.x, position.y);
+	const glm::dvec3 up  = frame.GetAxes({ camera.m_longitude, camera.m_latitude, camera.m_height })[2];
+	if (camera.m_height <= height && glm::dot(ray, up) <= 0.0) return false; // 면보다 낮은 데서 내려다봄. 지구에서는 반대편과 만나므로 미리 거름
+	glm::dvec3 hit;
+	if (!World::WorldCamera::HitSurface(frame, camera.m_eye, ray, height, hit)) return false;
+	const glm::dvec3 found = frame.ToLonLat(hit);
+	if (!std::isfinite(found.x) || !std::isfinite(found.y)) return false; // 지평선에 닿을 듯한 광선
+	lonLat = found;
+	return true;
+}
+
 // 왼쪽 패널의 단추를 누른 것을 콘텐츠에 알림
 void ContentHost::OnButton(int32_t index)
 {
@@ -181,6 +227,7 @@ void ContentHost::Stop(const std::wstring& reason)
 	// 콘텐츠가 만든 것을 치움
 	m_flight    = Flight();
 	m_following = {};
+	m_isMouseDown[0] = m_isMouseDown[1] = false;
 	m_physics.Stop();
 	GetItems().Clear();
 	m_world.SetControl(CameraControl::Free);

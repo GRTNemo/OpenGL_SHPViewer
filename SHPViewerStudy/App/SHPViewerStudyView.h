@@ -98,6 +98,9 @@ protected:
 	virtual BOOL PreTranslateMessage(MSG* message); // 다른 컨트롤에 초점이 있을 때의 Esc, Alt와 함께 뗀 키 처리
 	afx_msg void OnKillFocus(CWnd* pNewWnd);        // 다른 창으로 이동
 	afx_msg void OnCaptureChanged(CWnd* pWnd);      // 마우스를 놓침
+	afx_msg void OnLButtonDblClk(UINT nFlags, CPoint point); // 좌클릭 두 번
+	afx_msg void OnRButtonDblClk(UINT nFlags, CPoint point); // 우클릭 두 번
+	afx_msg void OnMouseLeave();                    // 커서가 지도 밖으로 나감
 	afx_msg void OnDropFiles(HDROP hDropInfo); // 파일 끌어다 놓기
 	afx_msg void OnFileOpenFolder();           // 폴더 열기
 	afx_msg void OnFileOpenShp();	           // 파일 열기

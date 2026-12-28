@@ -61,7 +61,10 @@ void CLayerListCtrl::DeleteLayerItem(int32_t layerId)
         msg.Format(_T("'%s' 레이어에 저장되지 않은 변경사항이 있습니다.\n저장하고 삭제하시겠습니까?"), CString(layer->m_name.c_str()));
         int result = AfxMessageBox(msg, MB_YESNOCANCEL | MB_ICONWARNING);
         if (result == IDCANCEL) return;
-        if (result == IDYES) m_layerManager->SaveLayer(layerId);
+        if (result == IDYES && !m_layerManager->SaveLayer(layerId)) { // 저장하지 못했으면 고친 내용을 지키려고 지우지 않음
+            AfxMessageBox(_T("레이어를 저장하지 못했습니다.\n") + m_layerManager->GetSaveError(), MB_ICONERROR);
+            return;
+        }
     }
 
     m_items.erase(m_items.begin() + m_hitItemIndex); 
@@ -294,9 +297,12 @@ void CLayerListCtrl::OnLButtonUp(UINT nFlags, CPoint point)
         int32_t sourceIndex = m_dragHoldIndex;
         int32_t targetIndex = m_dragDropIndex;
         LayerItemData moved = m_items[sourceIndex];
+        int32_t hitLayerId  = GetHitLayerId(); // 순서가 바뀌어도 선택한 레이어를 유지
 
         m_items.erase(m_items.begin() + sourceIndex);
         m_items.insert(m_items.begin() + targetIndex, moved);
+        for (int32_t i = 0; i < static_cast<int32_t>(m_items.size()); i++)
+            if (m_items[i].layerId == hitLayerId) m_hitItemIndex = i;
 
         DeleteAllItems();
 

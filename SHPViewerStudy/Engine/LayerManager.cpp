@@ -218,7 +218,7 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
         int32_t layerId = m_layers[layerIndex]->m_id; // 실제 아이디
 
         bool isSelectedLayer = (m_hitLayerId == -1 || m_hitLayerId == layerId);
-        bool hasPickingData = (m_pickingLayerId == layerIndex && m_pickingObjectId != -1);
+        bool hasPickingData = (m_pickingLayerId == layerId && m_pickingObjectId != -1);
         Renderer* renderer = m_layers[layerIndex]->m_renderer.get();
 
         if (renderer != nullptr && !(!m_uiState->isShowBuilding && m_layers[layerIndex]->m_isBuilding)) {

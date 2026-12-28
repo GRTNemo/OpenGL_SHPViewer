@@ -25,29 +25,33 @@ void DbfHeader::Read(const uint8_t*& ptr) {
 }
 
 // .dbf 파싱
-void DbfParser::DbfParse(vector<uint8_t>& buffer, DBFTable& dbfTable) {
-    const uint8_t* ptr = buffer.data(); // 시작점
+void DbfParser::DbfParse(const vector<uint8_t>& buffer, DBFTable& dbfTable, uint32_t shapeCount) {
+    if (buffer.size() < 33) return;
+    const uint8_t* ptr = buffer.data(); // 포인터
 
-    // 고정 헤더 읽기
+    // 파일 헤더 읽기
     DbfHeader fileHeader;
     fileHeader.Read(ptr);
+    if (fileHeader.headerSize < 33 || fileHeader.headerSize > buffer.size() || fileHeader.recordSize == 0) return;
 
-    if (fileHeader.headerSize % 32 != 1) return;
-    uint16_t columnCount = (fileHeader.headerSize - 33) / 32; // 필드 개수
+    // 필드 개수: 0x0D가 나올 때까지 (그 뒤에 다른 정보가 더 있는 파일도 있음)
+    uint16_t columnCount = 0;
+    while (32 + columnCount * 32 + 32 <= fileHeader.headerSize && buffer[32 + columnCount * 32] != 0x0D) columnCount++;
     dbfTable.columns.resize(columnCount);
-    uint32_t rowCount = dbfTable.rowCount = fileHeader.recordCount;
+    uint32_t rowCount = dbfTable.rowCount = shapeCount;
 
-    // 필드 기술자 읽기
-    uint16_t currentOffset = 1; // 삭제 플래그(1바이트)
+    // 필드 헤더들 읽기
+    uint32_t currentOffset = 1; // 삭제 플래그(1바이트)
     for (uint16_t i = 0; i < columnCount; i++) {
         ColumnInfo& colInfo = dbfTable.columns[i];
         dbfTable.ReadColumnInfo(ptr, i);
         colInfo.offset = currentOffset;
         currentOffset += colInfo.length;
 
-        if (dbfTable.columns[i].name == "HEIGHT")   dbfTable.heightPos = dbfTable.columns[i].typeIndex;
-        if (dbfTable.columns[i].name == "GRND_FLR") dbfTable.floorPos  = dbfTable.columns[i].typeIndex;
-        if (dbfTable.columns[i].name == "CONT")     dbfTable.contPos   = dbfTable.columns[i].typeIndex;
+        if (colInfo.type != DBFColumnType::Double) continue;
+        if (colInfo.name == "HEIGHT")   dbfTable.heightPos = colInfo.typeIndex;
+        if (colInfo.name == "GRND_FLR") dbfTable.floorPos  = colInfo.typeIndex;
+        if (colInfo.name == "CONT")     dbfTable.contPos   = colInfo.typeIndex;
     }
 
     dbfTable.intColumns.resize    (dbfTable.intCount,    vector<int32_t>(rowCount));
@@ -81,11 +85,13 @@ void DbfParser::DbfParse(vector<uint8_t>& buffer, DBFTable& dbfTable) {
     */
 
 
-    if (*ptr != 0x0D) return;
-    ptr++;
+    if (currentOffset > fileHeader.recordSize) return; // 열 길이의 합이 행보다 길면 잘못된 파일
+    ptr = buffer.data() + fileHeader.headerSize;
 
-    // 레코드 읽기
-    for (uint32_t row = 0; row < rowCount; row++) {
+    // 레코드 읽기 (파일이 중간에 끊겼으면 있는 데까지)
+    uint32_t storedCount = static_cast<uint32_t>((buffer.size() - fileHeader.headerSize) / fileHeader.recordSize);
+    uint32_t readCount   = std::min({ rowCount, fileHeader.recordCount, storedCount });
+    for (uint32_t row = 0; row < readCount; row++) {
         const uint8_t* recordPtr = ptr;
 
         if (*recordPtr == 0x2A) { // 삭제된 데이터
@@ -114,18 +120,8 @@ void DbfParser::DbfParse(vector<uint8_t>& buffer, DBFTable& dbfTable) {
                 break;
             }
             case DBFColumnType::Double:
-            {
-                while (begin < end && *begin == ' ') begin++;
-
-                // from_chars대신 std::strtod 사용하기도 함, from_chars이 빠르지만 double형 지원이 길지 않음
-                double value = 0.0;
-                if (begin < end) {
-                    auto result = from_chars(begin, end, value);
-                    if (result.ec != errc()) value = 0.0;
-                }
-                dbfTable.doubleColumns[currentColumn.typeIndex][row] = value;
+                dbfTable.doubleColumns[currentColumn.typeIndex][row] = GetNumber(begin, currentColumn.length);
                 break;
-            }
             case DBFColumnType::String:
                 memcpy(dbfTable.stringColumns[currentColumn.typeIndex].GetRow(row), src, currentColumn.length);
                 break;
@@ -138,4 +134,19 @@ void DbfParser::DbfParse(vector<uint8_t>& buffer, DBFTable& dbfTable) {
         }
         ptr += fileHeader.recordSize;
     }
+}
+
+// 고정 길이 글을 실수로, 빈칸이거나 숫자가 아니면 0
+double DbfParser::GetNumber(const char* begin, size_t length)
+{
+    const char* end = begin + length;
+    while (begin < end && *begin == ' ') begin++;
+
+    // from_chars대신 std::strtod 사용하기도 함, from_chars는 구버전의 double을 지원을 하지 않음
+    double value = 0.0;
+    if (begin < end) {
+        auto result = from_chars(begin, end, value);
+        if (result.ec != errc()) value = 0.0;
+    }
+    return value;
 }

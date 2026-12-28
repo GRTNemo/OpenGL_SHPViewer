@@ -24,5 +24,6 @@ struct DbfHeader
 class DbfParser
 {
 public:
-    void DbfParse(vector<uint8_t>& buffer, DBFTable& dbfTable);
+    void DbfParse(const vector<uint8_t>& buffer, DBFTable& dbfTable, uint32_t shapeCount); // 행 수는 도형 수에 맞춤
+    static double GetNumber(const char* begin, size_t length); // 고정 길이 글을 실수로, 빈칸이면 0
 };

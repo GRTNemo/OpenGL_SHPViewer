@@ -214,6 +214,7 @@ void MeshManager::BuildPolyLineMesh()
 			if (m_layer.m_isContour) points = RamerDouglasPeucker(subPointsBuffer);
 			else                     points = subPointsBuffer; // 등고선이 아니면 RDP 생략
 
+			points.erase(std::unique(points.begin(), points.end()), points.end()); // 이어진 같은 점은 방향을 구할 수 없어 하나만 남김
 			int32_t pointsCount = static_cast<int32_t>(points.size());
 			if (pointsCount < 2) continue; // 간략화 후 점이 2개 미만이면 스킵
 
@@ -246,7 +247,8 @@ void MeshManager::BuildPolyLineMesh()
 					glm::dvec2 normPrev(-dirPrev.y, dirPrev.x);
 					glm::dvec2 normNext(-dirNext.y, dirNext.x);
 
-					normal = glm::normalize(normPrev + normNext);
+					glm::dvec2 normSum = normPrev + normNext;
+					normal = glm::length(normSum) > 1e-6 ? glm::normalize(normSum) : normPrev; // 온 길을 그대로 되돌아가면 앞 선분을 따름
 				}
 
 				glm::dvec2 widthValue = normal * m_layer.m_objSize;

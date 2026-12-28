@@ -186,7 +186,9 @@ void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
     {
         DBFTable& dbf = layer->m_dbfTable;
         int32_t recordId = (object.dbfRecordId >= 0) ? object.dbfRecordId : *m_pickingObjectId;
-        if (dbf.heightPos != -1 &&
+        bool isHeightChanged = m_editTransform.scale.z != 1.0 || m_editTransform.position.z != 0.0; // 옮기기만 했으면 속성은 그대로 둠
+        if (isHeightChanged &&
+            dbf.heightPos != -1 &&
             recordId >= 0 &&
             recordId < static_cast<int32_t>(dbf.doubleColumns[dbf.heightPos].size()))
         {
@@ -344,6 +346,7 @@ void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
     newObject.points.reserve(m_createVertices.size());
     for (const Vertex& vertex : m_createVertices)
         newObject.points.push_back({ vertex.x, vertex.y });
+    newObject.points.push_back(newObject.points.front()); // SHP의 면은 첫 점으로 닫혀야 함
 
     // MBR 계산
     double minX = std::numeric_limits<double>::max(),    minY = std::numeric_limits<double>::max();

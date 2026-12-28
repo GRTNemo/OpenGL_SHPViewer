@@ -8,6 +8,7 @@ class LayerManager;
 struct ControllCallbacks
 {
     std::function<void(int32_t)> onGotoLayer;
+    std::function<bool(int32_t)> onBeforeDeleteLayer; // 진행 중인 편집을 마침. 사용자가 취소하면 false
     std::function<void(int32_t)> onDeleteLayer;
     std::function<void(int32_t)> onSaveLayer;
 };

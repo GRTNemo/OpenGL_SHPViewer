@@ -11,8 +11,8 @@ class CoordinateSystem;
 struct Ellipsoid
 {
     std::string name;              // 타원체 이름
-    double      semiMajorAxis;     // 장반경
-    double      inverseFlattening; // 편평률의 역수 (1/편평률)
+    double      semiMajorAxis     = 0.0; // 장반경
+    double      inverseFlattening = 0.0; // 편평률의 역수 (1/편평률)
 };
 
 // 투영 파라미터
@@ -31,8 +31,8 @@ struct Geographic
     std::string name;          // 지리좌표계 이름
     std::string datumName;     // 데이텀 이름
     Ellipsoid   ellipsoid;     // 타원체
-    double      primeMeridian; // 중앙 경선
-    double      unit;          // 각도 단위 (3.141592.../180)
+    double      primeMeridian = 0.0; // 중앙 경선
+    double      unit          = 0.0; // 각도 단위 (3.141592.../180)
 };
 
 // 투영 좌표계 정보
@@ -41,7 +41,7 @@ struct Projected
     std::string name;           // 투영 좌표계 이름
     std::string projectionName; // 투영법 이름
     std::unordered_map<Parameter, double> parameters; // 투영법 파라미터
-    double unit; // 길이 단위 (미터)
+    double unit = 0.0; // 길이 단위 (미터)
 };
 
 // 좌표계 변환 시 사용하는 상수 저장
@@ -127,7 +127,7 @@ private:
     const char* m_end = nullptr;
 
 public:
-    bool isProjected; // 투영 좌표계인지
+    bool isProjected = false; // 투영 좌표계인지
 
     Geographic gcs; // 지리 좌표계 정보
     Projected  pcs; // 투영 좌표계 정보
@@ -153,6 +153,7 @@ public:
     glm::dvec2 ECEFtoLLA(glm::dvec3& ecefPoint);
     void EllipsoidTransform(glm::dvec3& ecef);
 
+    void SetInverse(CoordinateSystem& originalCoordinate); // 5186 -> 원본 좌표계로 되돌릴 준비
     glm::dvec2 TransformPointInverse(glm::dvec2& point);
     void EllipsoidTransformInverse(glm::dvec3& ecef);
 };

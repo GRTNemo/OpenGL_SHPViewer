@@ -357,7 +357,7 @@ void CoordinateTransformer::EllipsoidTransform(glm::dvec3& ecefPoint)
 
     // 미세 회전 및 스케일 적용 (Small Angle Approximation 행렬)
     // 회전각이 극히 작으므로 sin(r) = r, cos(r) = 1 로 근사화된 3x3 행렬을 사용합니다.
-    double xRot = helmert.scale * ( x0 + helmert.rotationX * y0 - helmert.rotationY * z0);
+    double xRot = helmert.scale * ( x0 + helmert.rotationZ * y0 - helmert.rotationY * z0);
     double yRot = helmert.scale * (-helmert.rotationZ * x0 + y0 + helmert.rotationX * z0);
     double zRot = helmert.scale * (helmert.rotationY * x0 - helmert.rotationX * y0 + z0);
 
@@ -439,13 +439,25 @@ void CoordinateTransformer::EllipsoidTransformInverse(glm::dvec3& ecefPoint)
     double invScale = 1.0 / (1.0 + s);
 
     // 정방향 회전 행렬의 전치(근사 역행렬)를 적용
-    double x0 = invScale * (xTemp + rz * yTemp - ry * zTemp);
-    double y0 = invScale * (-rz * xTemp + yTemp + rx * zTemp);
-    double z0 = invScale * (ry * xTemp - rx * yTemp + zTemp);
+    double x0 = invScale * (xTemp - rz * yTemp + ry * zTemp);
+    double y0 = invScale * (rz * xTemp + yTemp - rx * zTemp);
+    double z0 = invScale * (-ry * xTemp + rx * yTemp + zTemp);
 
     ecefPoint.x = x0 + px;
     ecefPoint.y = y0 + py;
     ecefPoint.z = z0 + pz;
+}
+
+// 저장용: 메모리의 5186을 source로, 원본 좌표계를 destination으로 둠
+void CoordinateTransformer::SetInverse(CoordinateSystem& originalCoordinate)
+{
+    CoordinateSystem currentCoordinate;
+    currentCoordinate.SetTargetCoordinate(5186);
+
+    parameter.sourceEllipsoid.Set(currentCoordinate);
+    parameter.sourceProjection.Set(currentCoordinate, parameter.sourceEllipsoid);
+    parameter.destinationEllipsoid.Set(originalCoordinate);
+    parameter.destinationProjection.Set(originalCoordinate, parameter.destinationEllipsoid);
 }
 
 // 좌표계 역변환 - source(현재, 5186) 좌표를 destination(원본 좌표계)으로 되돌림. TransformPoint의 반대 방향.
@@ -460,7 +472,7 @@ glm::dvec2 CoordinateTransformer::TransformPointInverse(glm::dvec2& point)
         point = ECEFtoLLA(ecef);
     }
 
-    Projection(point); // 경위도 -> destination(원본) 투영좌표
+    if (parameter.destinationProjection.isProjected) Projection(point); // 경위도 -> destination(원본) 투영좌표
 
     return point;
 }

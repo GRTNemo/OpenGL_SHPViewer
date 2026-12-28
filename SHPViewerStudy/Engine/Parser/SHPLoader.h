@@ -24,6 +24,6 @@ struct ShpfileHeader
 class SHPLoader
 {
 public:
-    std::vector<uint8_t> OpenFile(const std::filesystem::path& filePath); // 파일 열기
-	void Parse(std::filesystem::path filePath, LayerManager& layerManager);
+    std::vector<uint8_t> OpenFile(const std::filesystem::path& filePath, int32_t minSize = 100); // 파일 열기
+	bool Parse(std::filesystem::path filePath, LayerManager& layerManager); // 읽을 수 없는 파일이면 false
 };

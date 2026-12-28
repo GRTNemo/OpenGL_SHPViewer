@@ -4,12 +4,13 @@
 void BoundingBox::SetHeight(double contPos, double heightData, double floorData, double nodeLength, bool isBuilding)
 {
     int32_t trashHeightDataLimit = 20;
+    double  heightLimit          = floorData > 0.0 ? floorData * trashHeightDataLimit : 100.0; // 층수가 없으면 100m까지 믿음 (3D 지도와 같은 기준)
 
     if (contPos != -1)
         height = contPos;
     if (heightData != -1)
         height = heightData;
-    if (floorData != -1 && (height == 0 || height > floorData * trashHeightDataLimit))
+    if (floorData != -1 && (height == 0 || height > heightLimit))
         height = floorData * 3; // 1층 높아질 때마다 3미터 올라간다고 가정
     if (height == 0 && isBuilding)
         height = std::min((GetLengthX() + GetLengthY()) * 0.5, nodeLength * 0.1);
@@ -112,7 +113,7 @@ double PolyObject::OnCollisionRay(glm::dvec3& start, glm::dvec3& dir, double& ro
         int32_t endPoint = (part == parts.size() - 1) ? static_cast<int32_t>(points.size()) : parts[part + 1];
         for (int32_t point = parts[part]; point < endPoint; point++) {
             glm::dvec2 point1 = points[point];
-            glm::dvec2 point2 = (point == endPoint) ? points[parts[part]] : points[point + 1];
+            glm::dvec2 point2 = (point + 1 == endPoint) ? points[parts[part]] : points[point + 1];
             
             double ration = CrossCheck(start, rayEndPoint, point1, point2);
             glm::dvec3 raycastPoint = start + (rayEndPoint - start) * ration;
@@ -139,10 +140,10 @@ double PolyObject::OnCollisionRay(glm::dvec3& start, glm::dvec3& dir, double& ro
 
             for (int32_t point = parts[part]; point < partEndPoint; point++) {
                 glm::dvec2 point1 = points[point];
-                glm::dvec2 point2 = (point == partEndPoint) ? points[parts[part]] : points[point + 1];
+                glm::dvec2 point2 = (point + 1 == partEndPoint) ? points[parts[part]] : points[point + 1];
 
                 if (0.0 < CrossCheck(RightOfHit, hitPoint2D, point1, point2)) isInsidePart = !isInsidePart;  // 교차 횟수(홀짝)로 도형 내부, 위부 구분
-                crossSum += (points[point].x * points[point + 1].y - points[point].y * points[point + 1].x); // 홀인지 아닌지 구분
+                crossSum += (point1.x * point2.y - point1.y * point2.x); // 홀인지 아닌지 구분
             }
 
             if (isInsidePart) {

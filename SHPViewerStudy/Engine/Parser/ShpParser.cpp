@@ -22,7 +22,6 @@ void ShpParser::ShpParse(vector<uint8_t>& buffer, std::vector<ShxRecord>& shxInd
 {
     // 레코드 순차적으로 읽기
     const uint8_t* ptr = buffer.data(); // 시작점
-    const uint8_t* end = buffer.data() + buffer.size();
     size_t recordCount = shxIndex.size();
 
 
@@ -40,27 +39,20 @@ void ShpParser::ShpParse(vector<uint8_t>& buffer, std::vector<ShxRecord>& shxInd
                     continue;
             }
 
-            ptr = buffer.data() + shxIndex[recordNum].offset;
-            ShpRecordHeader recordHeader;
-            recordHeader.Read(ptr);
-
-            TObject obj;
+            TObject obj{};
             if constexpr (std::is_same_v<TObject, PolyObject>)
                 obj.dbfRecordId = static_cast<int32_t>(recordNum);
+            obj.fileRecordId = static_cast<int32_t>(recordNum);
 
-            readFunc(ptr, obj);
-            objects.push_back(std::move(obj));
-        }
-
-        if (recordCount < 1) {
-            while (ptr < end) {
+            // 손상된 레코드는 빈 도형으로 두어 속성과 번호를 맞춤
+            size_t offset = shxIndex[recordNum].offset;
+            if (offset >= 100 && offset + 12 <= buffer.size()) {
+                ptr = buffer.data() + offset;
                 ShpRecordHeader recordHeader;
                 recordHeader.Read(ptr);
-
-                TObject obj;
-                readFunc(ptr, obj);
-                objects.push_back(std::move(obj));
+                if (offset + 8 + recordHeader.contentLength <= buffer.size()) readFunc(ptr, obj);
             }
+            objects.push_back(std::move(obj));
         }
     };
     /*

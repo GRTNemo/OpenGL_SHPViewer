@@ -115,8 +115,10 @@ public:
 	void InputKey(float deltaTime);                // 키 입력
 	glm::dvec3 ClientToWorldPos(CPoint clientPos); // 피킹 위치
 	glm::dvec3 PickingObj(CPoint clientPos);       // 피킹 객체
+	void OpenShpFiles(const std::vector<std::filesystem::path>& paths); // SHP 여러 개 읽기, 읽지 못한 파일은 알림
 	void OpenFileCommon();                         // 파일 열기 공통 (파일 연 이후 공통동작)
 	bool IsInUIPanel(const CPoint& mousePoint) const { return mousePoint.x < m_panelLeft.GetWidth() || mousePoint.x > m_uiSize.clientWidth - m_panelRight.GetWidth(); } // UI 마우스 이벤트가 3D 영역인지 판별
+	int32_t SaveLayers(const std::vector<int32_t>& layerIds); // 레이어 저장, 저장하지 못한 이유를 알리고 그 수를 반환
 	bool ConfirmSaveBeforeClose();
 	bool SelectEditObject(CPoint clientPos);       // 편집할 객체 선택
 	bool FinishEdit(bool canCancel);               // 진행 중인 편집 저장/버리기

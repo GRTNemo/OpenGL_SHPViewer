@@ -3,7 +3,7 @@
 
 // .dbf 문자열 관리
 void FixedStringColumn::Resize(int32_t rows) {             // 초기화 없이
-    buffer.resize(rows * width);
+    buffer.resize(rows * width, ' ');
     rowCount = rows;
 }
 char* FixedStringColumn::GetRow(int32_t row) {             // 문자열 반환
@@ -66,7 +66,9 @@ void DBFTable::ReadColumnInfo(const uint8_t*& ptr, int32_t columnInfoNum) {
 
     ptr += 14;
 
-    if (columnInfo.type == DBFColumnType::Int32 && columnInfo.decimals != 0)
+    // 높이를 정하는 열은 소수 자리가 없어도 실수로 읽음
+    bool isHeightColumn = columnInfo.name == "HEIGHT" || columnInfo.name == "GRND_FLR" || columnInfo.name == "CONT";
+    if (columnInfo.type == DBFColumnType::Int32 && (columnInfo.decimals != 0 || isHeightColumn))
         columnInfo.type = DBFColumnType::Double;
 
     switch (columnInfo.type) {

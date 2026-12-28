@@ -29,6 +29,7 @@ public:
 	DBFTable                  m_dbfTable;    // dbf 데이터 테이블
 
 	CoordinateSystem m_originalCoordinateSystem; // 원본 .prj가 기술하던 좌표계 (저장 시 역변환용)
+	std::filesystem::file_time_type m_fileTime;  // 불러오거나 저장한 때의 .shp 시각 (다른 프로그램이 바꿨는지 확인용)
 	bool m_hasOriginalPrj = false;               // .prj가 있어서 로드 시 실제로 변환이 일어났는지
 
 

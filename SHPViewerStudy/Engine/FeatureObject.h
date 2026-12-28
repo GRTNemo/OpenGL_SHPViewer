@@ -61,7 +61,8 @@ public:
     BoundingBox mbrBox;    // 객체 MBR
 	bool        isDeleted = false;
 	bool isHeightEdited = false; // 편집하거나 새로 만든 객체. 쿼드트리를 다시 만들 때 높이를 속성에서 다시 정하지 않음
-	int32_t     dbfRecordId = -1;
+	int32_t     dbfRecordId = -1;  // 메모리에 있는 속성 표의 행 번호
+	int32_t     fileRecordId = -1; // 원본 파일의 레코드 번호 (0부터), 새로 만든 객체는 -1
 };
 
 class PointObject : public ObjectBase

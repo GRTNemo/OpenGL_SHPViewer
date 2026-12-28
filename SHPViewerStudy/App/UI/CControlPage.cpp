@@ -94,6 +94,7 @@ void CControlPage::OnBtnDeleteLayer()
     if (!m_callback.onDeleteLayer) return;
     int32_t hitLayerId = m_listCtrlLayer.GetHitLayerId();
     if (hitLayerId < 0) return;
+    if (m_callback.onBeforeDeleteLayer && !m_callback.onBeforeDeleteLayer(hitLayerId)) return;
 
     m_listCtrlLayer.DeleteLayerItem(hitLayerId); // 레이어 아이템 지우기
     m_callback.onDeleteLayer(hitLayerId);

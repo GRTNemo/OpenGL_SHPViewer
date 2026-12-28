@@ -88,6 +88,7 @@ public:
 	bool SetHoverObject(); // 호버 객체가 바뀌었으면 true
 
 	bool SaveLayer(int32_t layerId); // 레이어 저장
+	const CString& GetSaveError() const { return m_shpWriter.GetErrorMessage(); } // 저장하지 못한 이유
 	std::vector<int32_t> GetDirtyLayerIds(bool onlySelectedOrVisible) const; // 수정된(저장해야 하는) 레이어 아이디 반환
 
 	bool InitMap(const std::wstring& apiKey) { return m_mapManager.Initialize(apiKey); }

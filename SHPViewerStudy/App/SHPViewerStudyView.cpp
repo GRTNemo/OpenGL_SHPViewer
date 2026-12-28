@@ -172,6 +172,12 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 		int32_t layerIndex = m_layerManager.m_layerIdToIndex[value];
 		m_camera.Init(m_layerManager.m_layers[layerIndex]->m_boundingBox, m_uiSize.clientWidth - m_uiSize.panelWidth, m_uiSize.clientHeight);
 		m_layerManager.ReDraw(); SetFocus(); };
+	callback.controlCallbacks.onBeforeDeleteLayer = [this](int32_t value) {
+		if (m_layerManager.m_editObject.HasUnsavedEdit() && !FinishEdit(true)) return false;
+		m_layerManager.m_editObject.CancelEditObject();
+		m_layerManager.m_editObject.CancelCreateObject();
+		m_uiState.isCreateObjectMode = false;
+		return true; };
 	callback.controlCallbacks.onDeleteLayer      = [this](int32_t value) { m_panelLeft.m_pageControl.RefreshLayerList(m_layerManager); m_layerManager.ReDraw(); SetFocus(); };
 	callback.controlCallbacks.onSaveLayer        = [this](int32_t value) { OnFileSaveLayer(); };
 
@@ -1132,14 +1138,22 @@ void CSHPViewerStudyView::OnDropFiles(HDROP hDropInfo)
 {
 	auto totalStart = std::chrono::steady_clock::now();
 
+	std::vector<std::filesystem::path> paths;
+	UINT fileCount = DragQueryFile(hDropInfo, 0xFFFFFFFF, nullptr, 0);
+	for (UINT i = 0; i < fileCount; i++) {
+		CString filePath;
+		UINT    length = DragQueryFile(hDropInfo, i, nullptr, 0);
+		DragQueryFile(hDropInfo, i, filePath.GetBuffer(length + 1), length + 1);
+		filePath.ReleaseBuffer();
 
-	TCHAR filePath[MAX_PATH];
-	DragQueryFile(hDropInfo, 0, filePath, MAX_PATH);
-	m_shpLoader.Parse(filePath, m_layerManager);
-
+		// .shp, .shx, .dbf를 함께 끌어 놓아도 한 번만 읽음
+		std::filesystem::path path = filePath.GetString();
+		CString extension = path.extension().c_str();
+		if (extension.CompareNoCase(_T(".shx")) == 0 || extension.CompareNoCase(_T(".dbf")) == 0) path.replace_extension(".shp");
+		if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+	}
 	DragFinish(hDropInfo);
-	OpenFileCommon();
-
+	OpenShpFiles(paths);
 
 	PrintElapsedTime(L"OnDropFiles 전체", totalStart);
 }
@@ -1150,15 +1164,14 @@ void CSHPViewerStudyView::OnFileOpenShp()
 	CFileDialog dlg(TRUE, _T("shp"), nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, _T("Shapefile (*.shp)|*.shp||"));
 	if (dlg.DoModal() != IDOK) return;
 
-	std::filesystem::path shpPath = dlg.GetPathName().GetString();
-	m_shpLoader.Parse(shpPath, m_layerManager);
-
-	OpenFileCommon();
+	OpenShpFiles({ dlg.GetPathName().GetString() });
 }
 
 // 변경된 레이어 저장 (Ctrl+S, 레이어 저장 버튼)
 void CSHPViewerStudyView::OnFileSaveLayer()
 {
+	if (m_layerManager.m_editObject.HasUnsavedEdit() && !FinishEdit(true)) return; // 편집 중인 객체도 함께 저장
+
 	std::vector<int32_t> targets = m_layerManager.GetDirtyLayerIds(true); // 선택된 레이어 또는 보이는 레이어들
 	if (targets.empty()) { AfxMessageBox(_T("저장할 변경사항이 없습니다.")); return; }
 
@@ -1166,13 +1179,26 @@ void CSHPViewerStudyView::OnFileSaveLayer()
 	msg.Format(_T("%d개 레이어에 저장되지 않은 변경사항이 있습니다.\n저장하시겠습니까?"), (int)targets.size());
 	if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
 
-	int32_t failCount = 0;
-	for (int32_t id : targets)
-		if (!m_layerManager.SaveLayer(id)) failCount++;
+	if (SaveLayers(targets) == 0) AfxMessageBox(_T("저장이 완료되었습니다."));
+}
 
-	if (failCount == 0) { AfxMessageBox(_T("저장이 완료되었습니다.")); return; }
-	msg.Format(_T("%d개 레이어를 저장하지 못했습니다."), (int)failCount);
-	AfxMessageBox(msg, MB_ICONERROR);
+// 레이어 저장, 저장하지 못한 이유를 알리고 그 수를 반환
+int32_t CSHPViewerStudyView::SaveLayers(const std::vector<int32_t>& layerIds)
+{
+	int32_t failCount = 0;
+	CString reasons;
+	for (int32_t id : layerIds) {
+		if (m_layerManager.SaveLayer(id)) continue;
+		failCount++;
+		Layer* layer = m_layerManager.GetLayerById(id);
+		if (layer) reasons += CString(layer->m_name.c_str()) + _T(": ") + m_layerManager.GetSaveError() + _T("\n");
+	}
+	if (failCount == 0) return 0;
+
+	CString msg;
+	msg.Format(_T("%d개 레이어를 저장하지 못했습니다.\n"), (int)failCount);
+	AfxMessageBox(msg + reasons, MB_ICONERROR);
+	return failCount;
 }
 
 // 폴더 선택 -> 안에 있는 shp 전부 읽기
@@ -1200,12 +1226,33 @@ void CSHPViewerStudyView::OnFileOpenFolder()
 	pDialog->Release();
 
 	// 폴더 안 .shp 파일 전부 수집
-	for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-		if (entry.path().extension() != ".shp") continue;
-		m_shpLoader.Parse(entry.path(), m_layerManager);
+	std::vector<std::filesystem::path> paths;
+	for (const auto& entry : std::filesystem::directory_iterator(folder))
+		if (CString(entry.path().extension().c_str()).CompareNoCase(_T(".shp")) == 0) paths.push_back(entry.path());
+	OpenShpFiles(paths);
+}
+
+// SHP 여러 개 읽기, 읽지 못한 파일은 알림
+void CSHPViewerStudyView::OpenShpFiles(const std::vector<std::filesystem::path>& paths)
+{
+	CString failedNames;
+	bool    isOpened = false;
+
+	for (const std::filesystem::path& path : paths) {
+		size_t layerCount = m_layerManager.m_layers.size();
+		bool   isParsed   = false;
+
+		try { isParsed = m_shpLoader.Parse(path, m_layerManager); }
+		catch (const std::exception&) { // 메모리 부족이나 손상된 파일. 읽다 만 레이어는 지움
+			if (m_layerManager.m_layers.size() > layerCount) m_layerManager.DeleteLayer(m_layerManager.m_layers.back()->m_id);
+		}
+
+		if (isParsed) isOpened = true;
+		else          failedNames += CString(path.filename().c_str()) + _T("\n");
 	}
 
-	OpenFileCommon();
+	if (isOpened) OpenFileCommon();
+	if (!failedNames.IsEmpty()) AfxMessageBox(_T("읽을 수 없는 파일입니다.\n") + failedNames, MB_ICONERROR);
 }
 
 // 파일 열기 공통 (파일 연 이후 공통동작)
@@ -1229,6 +1276,8 @@ void CSHPViewerStudyView::OpenFileCommon()
 
 bool CSHPViewerStudyView::ConfirmSaveBeforeClose()
 {
+	if (m_layerManager.m_editObject.HasUnsavedEdit() && !FinishEdit(true)) return false;
+
 	std::vector<int32_t> dirtyIds = m_layerManager.GetDirtyLayerIds(false); // 전체 레이어 대상
 	if (dirtyIds.empty()) return true;
 
@@ -1236,8 +1285,7 @@ bool CSHPViewerStudyView::ConfirmSaveBeforeClose()
 	msg.Format(_T("%d개 레이어에 저장되지 않은 변경사항이 있습니다.\n저장하고 종료하시겠습니까?"), (int)dirtyIds.size());
 	int result = AfxMessageBox(msg, MB_YESNOCANCEL | MB_ICONWARNING);
 	if (result == IDCANCEL) return false;
-	if (result == IDYES) for (int32_t id : dirtyIds) m_layerManager.SaveLayer(id);
-	return true;
+	return result == IDNO || SaveLayers(dirtyIds) == 0; // 저장하지 못했으면 종료하지 않음
 }
 
 #pragma endregion

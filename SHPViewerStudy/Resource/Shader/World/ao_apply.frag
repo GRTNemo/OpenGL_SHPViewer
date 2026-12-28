@@ -11,7 +11,7 @@ float distanceAt(vec2 pixel)
 	return length(p.xyz / p.w);
 }
 
-// 거리가 비슷한 이웃끼리만 평균 내서 건물 윤곽 밖으로 번지지 않게 함
+// 거리가 비슷한 이웃끼리만 평균 내서 건물 윤곽 밖으로 번지지 않게 함. 3cm쯤의 차이는 비스듬한 땅에서 늘 생기므로 같은 면으로 봄
 void main()
 {
 	vec2 pixel = gl_FragCoord.xy;
@@ -19,7 +19,7 @@ void main()
 	ivec2 base = ivec2(floor(pixel * 0.5 - 0.5)), last = textureSize(u_occlusion, 0) - 1;
 	for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
 		ivec2 cell = clamp(base + ivec2(x, y), ivec2(0), last);
-		float w = 1.0 / (1e-4 + abs(distanceAt(vec2(cell) * 2.0 + 1.5) - center) / center);
+		float w = 1.0 / (1e-4 + 0.03 / center + abs(distanceAt(vec2(cell) * 2.0 + 1.5) - center) / center);
 		sum += texelFetch(u_occlusion, cell, 0).r * w; weight += w;
 	}
 	o_color = vec4(vec3(sum / weight), 1.0);

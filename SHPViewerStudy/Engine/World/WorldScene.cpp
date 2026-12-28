@@ -545,9 +545,10 @@ namespace World
 		m_cascadeCount = end / start < 2.5f ? 1 : kCascadeCount; // 위에서 내려다볼 때처럼 거리 차이가 작으면 한 장이면 충분
 		m_uniforms.cascadeFar = glm::vec4(end);
 		float previous = start;
+		const float nearShare = glm::mix(0.97f, 0.8f, glm::smoothstep(20.0f, 200.0f, start)); // 땅에 서서 볼 때는 첫 장을 더 가까이 모아 사람 크기의 그림자도 또렷하게
 		for (int32_t i = 0; i < m_cascadeCount; i++) {
 			float ratio = static_cast<float>(i + 1) / m_cascadeCount;
-			float split = glm::mix(start + (end - start) * ratio, start * std::pow(end / start, ratio), 0.8f);
+			float split = glm::mix(start + (end - start) * ratio, start * std::pow(end / start, ratio), nearShare);
 			// 이 거리 구간을 감싸는 구. 카메라를 돌려도 크기가 변하지 않아 그림자가 떨리지 않음
 			double d0 = previous / std::sqrt(1.0 + k2), d1 = split;
 			double c = (std::min)((d0 + d1) * 0.5 * (1.0 + k2), d1), radius = std::sqrt((std::max)((d1 - c) * (d1 - c) + k2 * d1 * d1, (d0 - c) * (d0 - c) + k2 * d0 * d0));

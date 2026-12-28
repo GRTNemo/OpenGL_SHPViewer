@@ -29,6 +29,7 @@ void main()
 
 	float reach = min(u_radius * u_view.z / distance, 90.0);
 	if (reach < 2.0) return;
+	float radius = reach * distance / u_view.z; // 가까운 곳은 픽셀 수에 막혀 실제로 살펴보는 거리가 짧음. 그보다 앞에 있는 물체는 이 면을 가리는 것이 아님
 	ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
 	float turn = float((cell.x * 4 + cell.y * 7 + (cell.x ^ cell.y) * 5) & 15) / 16.0; // 4x4 픽셀마다 다른 방향. 흐리게 할 때 없어짐
 	float sum = 0.0;
@@ -38,7 +39,7 @@ void main()
 		float angle = 6.2831853 * (t * 3.7 + turn);
 		vec3 to = positionAt(pixel + vec2(cos(angle), sin(angle)) * t * reach) - position;
 		float size = dot(to, to);
-		sum += max(dot(to, normal) / sqrt(size + 1e-4) - 0.12, 0.0) * max(1.0 - size / (u_radius * u_radius), 0.0);
+		sum += max(dot(to, normal) / sqrt(size + 1e-4) - 0.12, 0.0) * max(1.0 - size / (radius * radius), 0.0);
 	}
 	float amount = clamp(sum / float(COUNT) * 2.2, 0.0, 0.75);
 	amount *= 1.0 - smoothstep(u_range * 0.6, u_range, distance);

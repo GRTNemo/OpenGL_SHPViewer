@@ -75,6 +75,7 @@ namespace World
 		PickResult Pick(double ndcX, double ndcY) const;        // 화면 위치(-1~1)에 보이는 지형·건물
 		PickResult Raycast(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance) const;
 		void Select(const PickResult& pick);                    // 고른 건물 강조
+		const PickResult& Selected() const { return m_selected; }
 		BuildingStyles& Styles() { return m_styles; }           // 건물별 색·숨김. 바꾸면 다음 화면에 반영
 		void SetFactsReader(FactsReader read);                  // 사용승인 연도처럼 타일에 없는 속성을 읽는 방법
 		const std::string& TileFile() const { return m_tileFile; }

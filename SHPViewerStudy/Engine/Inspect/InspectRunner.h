@@ -24,6 +24,7 @@ public:
 	};
 
 	bool Start(const std::wstring& commandLine, Hooks hooks); // 명령줄에 /inspect가 없으면 false
+	const std::filesystem::path& OutFolder() const { return m_outDir; }
 	bool IsActive() const { return m_isActive; }
 	void Tick();             // 타이머마다 호출
 	void CaptureIfNeeded();  // 화면 교체 직전 호출

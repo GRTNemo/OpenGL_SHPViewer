@@ -1,5 +1,6 @@
 ﻿#include <pch.h>
 #include "World/WorldScene.h"
+#include "World/Sunlight.h"
 #include "PerfStats.h"
 #include <EGL/egl.h>
 #include <filesystem>
@@ -475,15 +476,7 @@ namespace World
 	// 날짜와 시각으로 태양 방향과 하늘빛을 정한다
 	void WorldScene::UpdateSun()
 	{
-		const double lon = m_camera.lon, lat = m_camera.lat * Geo::kDegToRad;
-		const double year = 2.0 * Geo::kPi * (m_settings.dayOfYear - 81) / 364.0;
-		const double equation = 9.87 * std::sin(2.0 * year) - 7.53 * std::cos(year) - 1.5 * std::sin(year); // 균시차(분)
-		const double solarTime = m_settings.hour - 9.0 + lon / 15.0 + equation / 60.0;
-		const double hourAngle = (solarTime - 12.0) * 15.0 * Geo::kDegToRad;
-		const double declination = 23.44 * Geo::kDegToRad * std::sin(2.0 * Geo::kPi * (m_settings.dayOfYear + 284) / 365.0);
-		glm::dvec3 local(-std::cos(declination) * std::sin(hourAngle),
-			std::cos(lat) * std::sin(declination) - std::sin(lat) * std::cos(declination) * std::cos(hourAngle),
-			std::sin(lat) * std::sin(declination) + std::cos(lat) * std::cos(declination) * std::cos(hourAngle));
+		const glm::dvec3 local = SunDirection(m_camera.lon, m_camera.lat, m_settings.hour, m_settings.dayOfYear);
 		glm::vec3 sun = glm::vec3(m_frame.Axes({ m_camera.lon, m_camera.lat, 0.0 }) * local);
 		float altitude = static_cast<float>(local.z);
 		auto smooth = [](float a, float b, float x) { float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };

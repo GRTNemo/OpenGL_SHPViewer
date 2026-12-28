@@ -11,6 +11,7 @@
 #include "EditObject.h"
 #include "Inspect/InspectRunner.h"
 #include "WorldMode.h"
+#include "MeasureTool.h"
 #include "Content/Content.h"
 
 
@@ -43,6 +44,7 @@ private:
 	CameraManager    m_camera;       // 카메라 클래스
 	InspectRunner    m_inspect;      // 검사 모드 (명령줄 /inspect)
 	WorldMode        m_world;        // 3D 지도
+	MeasureTool      m_measure{ m_world.Scene() }; // 거리 재기, 일조 시간
 	ContentHost      m_content{ m_world }; // 지도 위에서 돌아가는 콘텐츠
 	bool             m_isWorldMode = false; // true: 3D 지도, false: SHP 편집 화면
 
@@ -132,6 +134,8 @@ public:
 	HANDLE m_converter = nullptr;     // 실행 중인 변환 프로그램
 	void StartContent(int32_t index); // 콘텐츠 시작, 음수면 끝내기
 	void ShowPickedInfo(const World::PickResult& pick);
+	void ShowResult(const CString& text); // 오른쪽 패널에 글 표시, 빈 글이면 패널을 닫음
+	void SaveWindow(const std::string& name);
 	void StartInspect(); // 명령줄에 /inspect가 있으면 검사 모드 시작
 
 	// 테스트용

@@ -242,6 +242,8 @@
     <ClInclude Include="Engine\World\TileFormat.h" />
     <ClInclude Include="Engine\World\BuildingAttributes.h" />
     <ClInclude Include="Engine\World\BuildingStyles.h" />
+    <ClInclude Include="Engine\World\Sunlight.h" />
+    <ClInclude Include="App\MeasureTool.h" />
     <ClInclude Include="Engine\World\WorldScene.h" />
     <ClInclude Include="Engine\World\GlUtil.h" />
     <ClInclude Include="Engine\World\TileLoader.h" />
@@ -306,6 +308,8 @@
     <ClCompile Include="App\WorldMode.cpp" />
     <ClCompile Include="Engine\World\BuildingAttributes.cpp" />
     <ClCompile Include="Engine\World\BuildingStyles.cpp" />
+    <ClCompile Include="Engine\World\Sunlight.cpp" />
+    <ClCompile Include="App\MeasureTool.cpp" />
     <ClCompile Include="Engine\World\WorldScene.cpp" />
     <ClCompile Include="Engine\World\GlUtil.cpp" />
     <ClCompile Include="Engine\World\TileLoader.cpp" />

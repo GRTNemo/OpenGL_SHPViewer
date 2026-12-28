@@ -37,6 +37,7 @@ namespace World
 		void Hide(uint64_t building)  { m_single[building] = glm::u8vec4(0, 0, 0, kHidden); m_revision++; }
 		void Reset(uint64_t building) { m_single.erase(building); m_revision++; }
 		void ResetAll()               { m_single.clear(); m_revision++; }
+		bool IsHiddenAlone(const BuildingRecord& record) const { auto found = m_single.find(Id(record)); return found != m_single.end() && found->second.a == kHidden; } // 등급이 아니라 하나만 골라 숨겼는지
 		void ShowHidden()             { std::erase_if(m_single, [](const auto& item) { return item.second.a == kHidden; }); m_revision++; }
 
 		void Restore(const BuildingStyles& saved) { const uint32_t next = m_revision + 1; *this = saved; m_revision = next; } // 전에 복사해 둔 상태로

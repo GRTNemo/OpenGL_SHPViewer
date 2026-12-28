@@ -446,7 +446,7 @@ namespace World
 		if (found != m_buildings.end()) {
 			if (isRequesting) found->second.used = m_frameNumber;
 			if (data) nodes.push_back({ key, &patch, distance });
-			if (data && isRequesting && m_styles.NeedsFacts() && m_factsReader && found->second.facts.empty()) m_factsRequests.push_back({ key, distance });
+			if (data && m_styles.NeedsFacts() && m_factsReader && found->second.facts.empty()) m_factsRequests.push_back({ key, distance });
 			return true;
 		}
 		if (isRequesting) m_buildingRequests.push_back({ key, distance / static_cast<float>(patch.meters) });
@@ -465,7 +465,7 @@ namespace World
 		{
 			TileKey key{ kBuildingMinZoom, static_cast<int32_t>(center.x) + x, static_cast<int32_t>(center.y) + y };
 			glm::dvec2 place = Geo::TileToLonLat({ key.x + 0.5, key.y + 0.5 }, key.z);
-			if (place.x > 124.0 && place.x < 132.5 && place.y > 32.5 && place.y < 39.0) CollectBuilding(key, volume, nodes, isRequesting); // 건물 자료는 우리나라만 있음
+			if (IsBuildingArea(place)) CollectBuilding(key, volume, nodes, isRequesting);
 		}
 		std::sort(nodes.begin(), nodes.end(), [](const DrawNode& a, const DrawNode& b) { return a.distance < b.distance; });
 	}
@@ -766,6 +766,11 @@ namespace World
 	void WorldScene::DrawSelection()
 	{
 		if (!m_selectTriangles || !m_settings.isShowBuilding) return;
+		auto found = m_buildings.find(m_selected.tile.Id());
+		if (found != m_buildings.end() && !found->second.facts.empty() || !m_styles.NeedsFacts()) { // 범례로 숨긴 건물이면 상자도 숨김
+			const BuildingFacts* facts = found != m_buildings.end() && m_selected.buildingIndex < found->second.facts.size() ? &found->second.facts[m_selected.buildingIndex] : nullptr;
+			if (m_styles.Style(m_selected.building, facts).a == BuildingStyles::kHidden) return;
+		}
 		m_selectProgram.Use();
 		SetPatch(m_selectProgram, Patch(m_selected.tile));
 		m_selectProgram.Set("u_range", 1.0f);
@@ -867,11 +872,9 @@ namespace World
 		m_drawnStyles = m_styles.Revision();
 		SelectTerrain(m_viewVolume, m_visibleTerrain, true);
 		SelectBuildings(m_viewVolume, m_visibleBuildings, true);
-		m_isIdle = m_terrainRequests.empty() && m_buildingRequests.empty() && m_imageRequests.empty() && m_factsRequests.empty();
 		m_terrainQueue.SetRequests(m_terrainRequests);
 		m_buildingQueue.SetRequests(m_buildingRequests);
 		m_imageQueue.SetRequests(m_imageRequests);
-		m_factsQueue.SetRequests(m_factsRequests);
 
 		UpdateSun();
 		UpdateProjection(width, height);
@@ -913,6 +916,11 @@ namespace World
 			}
 			glDisable(GL_POLYGON_OFFSET_FILL);
 		}
+		// 색칠할 속성은 화면 밖에서 그림자만 드리우는 건물도 필요하므로 그림자까지 고른 뒤에 요청
+		std::sort(m_factsRequests.begin(), m_factsRequests.end(), [](const auto& a, const auto& b) { return a.key.Id() != b.key.Id() ? a.key.Id() < b.key.Id() : a.priority < b.priority; });
+		m_factsRequests.erase(std::unique(m_factsRequests.begin(), m_factsRequests.end(), [](const auto& a, const auto& b) { return a.key.Id() == b.key.Id(); }), m_factsRequests.end());
+		m_factsQueue.SetRequests(m_factsRequests);
+		m_isIdle = m_terrainRequests.empty() && m_buildingRequests.empty() && m_imageRequests.empty() && m_factsRequests.empty();
 
 		ResizeTargets(width, height);
 		glDisable(GL_POLYGON_OFFSET_FILL);

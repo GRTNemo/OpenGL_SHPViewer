@@ -95,6 +95,7 @@ protected:
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 누르기
 	afx_msg void OnKeyUp  (UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 떼기
 
+	virtual BOOL PreTranslateMessage(MSG* message);
 	afx_msg void OnKillFocus(CWnd* pNewWnd);      // 다른 창으로 이동
 	afx_msg void OnCaptureChanged(CWnd* pWnd);    // 마우스를 놓침
 	afx_msg void OnDropFiles(HDROP hDropInfo); // 파일 끌어다 놓기

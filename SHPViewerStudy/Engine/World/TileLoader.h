@@ -121,6 +121,7 @@ namespace World
 		bool m_isStopped = false;
 	};
 	std::function<std::unique_ptr<ImageData>(const TileKey&)>    MakeImageLoader(const std::wstring& apiKey, const std::string& utf8WorldPath, std::shared_ptr<Downloads> downloads);
+	inline bool IsBuildingArea(const glm::dvec2& lonLat) { return lonLat.x > 124.0 && lonLat.x < 132.5 && lonLat.y > 32.5 && lonLat.y < 39.0; } // 건물 자료는 우리나라만 있음
 	bool IsVWorldArea(const TileKey& key); // 브이월드가 그림을 주는 범위
 	bool HasTiles(const std::string& utf8Path); // 타일 파일로 쓸 수 있는지
 	bool ReadBlob(const std::string& utf8Path, TileLayer layer, const TileKey& key, std::vector<uint8_t>& bytes);

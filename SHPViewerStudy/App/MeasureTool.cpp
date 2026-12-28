@@ -3,6 +3,7 @@
 #include "MeasureTool.h"
 #include "Content/Content.h"
 #include "Geo/GeoProjection.h"
+#include "World/TileLoader.h"
 
 void MeasureTool::Clear()
 {
@@ -23,10 +24,12 @@ void MeasureTool::Start(Kind kind)
 	if (kind == Kind::Sunlight) onResult(_T("[일조 시간]\n\n해가 얼마나 드는지 알고 싶은 땅이나 벽, 지붕을 누르세요.\n날짜를 바꾸면 다시 계산합니다.\n\nEsc: 끝내기"));
 }
 
-bool MeasureTool::OnClick(const World::PickResult& pick)
+bool MeasureTool::OnClick(const World::PickResult& picked)
 {
 	if (m_kind == Kind::None) return false;
-	if (!pick.isHit) return true;
+	if (!picked.isHit) return true;
+	World::PickResult pick = picked;
+	if (!pick.isBuilding && std::abs(pick.lonLat.y) < 85.05) pick.lonLat.z = m_scene.Heights().Height(pick.lonLat.x, pick.lonLat.y); // 멀리서 보면 화면의 땅이 거칠어 높이가 다르므로 가장 자세한 지형으로 바꿈
 	if (m_kind == Kind::Distance) { m_points.push_back(pick.lonLat); ShowDistance(); return true; }
 	const World::WorldFrame& frame = m_scene.Frame();
 	const World::WorldCamera& camera = m_scene.Camera();
@@ -87,7 +90,7 @@ void MeasureTool::ShowSunlight()
 	auto onSky = [&](double hour) { glm::dvec3 sun = World::SunDirection(point.x, point.y, hour, day) * m_skyRadius; return point + glm::dvec3(sun.x / (meters * cosLat), sun.y / meters, sun.z); };
 
 	// 하늘에서 해가 지나는 길: 비치면 노랑, 가리면 남색, 추정한 건물에 가리면 보라
-	auto clock = [](double hour) { CString text; const int32_t minutes = static_cast<int32_t>(std::lround(hour * 60.0)); text.Format(_T("%02d:%02d"), minutes / 60, minutes % 60); return text; };
+	auto clock = [](double hour) { CString text; const int32_t minutes = (static_cast<int32_t>(std::lround(hour * 60.0)) + 2880) % 1440; text.Format(_T("%02d:%02d"), minutes / 60, minutes % 60); return text; };
 	const LPCTSTR names[] = { _T("비침"), _T("추정 높이 건물에 가림"), _T("건물에 가림"), _T("산에 가림") };
 	const glm::vec4 colors[] = { { 1.0f, 0.75f, 0.0f, 1.0f }, { 0.65f, 0.35f, 0.75f, 1.0f }, { 0.15f, 0.2f, 0.45f, 1.0f }, { 0.25f, 0.4f, 0.25f, 1.0f } };
 	CString list;
@@ -101,7 +104,7 @@ void MeasureTool::ShowSunlight()
 		hasEstimated |= span.state == State::Estimated;
 		list.AppendFormat(_T("%s ~ %s  %s\n"), clock(span.from).GetString(), clock(span.to).GetString(), names[static_cast<int>(span.state)]);
 	}
-	for (int32_t hour = 6; hour <= 18; hour += 3) {
+	for (int32_t hour = 0; hour < 24; hour += 3) {
 		if (World::SunDirection(point.x, point.y, hour, day).z <= 0.0) continue;
 		World::Label label;
 		label.text = std::to_wstring(hour) + L"시"; label.lonLat = onSky(hour); label.size = 16.0f; label.color = glm::vec4(0.35f, 0.2f, 0.0f, 1.0f);
@@ -109,13 +112,16 @@ void MeasureTool::ShowSunlight()
 	}
 	auto length = [](double hours) { CString text; const int32_t minutes = static_cast<int32_t>(std::lround(hours * 60.0)); text.Format(_T("%d시간 %02d분"), minutes / 60, minutes % 60); return text; };
 	World::Label label;
-	label.text = L"해 드는 시간 " + std::wstring(length(result.Hours(0.0, 24.0))) + (hasEstimated ? L" (추정)" : L"");
+	label.text = L"해 드는 시간 " + std::wstring(length(result.Hours(-24.0, 48.0))) + (hasEstimated ? L" (추정)" : L"");
 	label.lonLat = point; label.size = 20.0f; label.color = glm::vec4(0.6f, 0.3f, 0.0f, 1.0f);
 	Draw(label);
 
 	CString text;
-	text.Format(_T("[일조 시간]%s\n\n하루 합계 %s\n가장 긴 연속 %s\n8~16시 합계 %s\n9~15시 연속 %s\n"), hasEstimated ? _T(" 추정") : _T(""), length(result.Hours(0.0, 24.0)).GetString(), length(result.Longest(0.0, 24.0)).GetString(), length(result.Hours(8.0, 16.0)).GetString(), length(result.Longest(9.0, 15.0)).GetString());
-	if (hasEstimated) text.AppendFormat(_T("\n높이를 추정한 건물이 해를 가립니다. 그 건물이 없다면 합계는 %s입니다.\n"), length(result.Hours(0.0, 24.0, true)).GetString());
+	text.Format(_T("[일조 시간]%s\n\n하루 합계 %s\n가장 긴 연속 %s\n"), hasEstimated ? _T(" 추정") : _T(""), length(result.Hours(-24.0, 48.0)).GetString(), length(result.Longest(-24.0, 48.0)).GetString());
+	const bool isKorea = World::IsBuildingArea(glm::dvec2(point));
+	if (isKorea) text.AppendFormat(_T("8~16시 합계 %s\n9~15시 연속 %s\n"), length(result.Hours(8.0, 16.0)).GetString(), length(result.Longest(9.0, 15.0)).GetString());
+	else text += _T("건물 자료가 없는 곳이라 지형만 계산했습니다. 시각은 한국 시각입니다.\n");
+	if (hasEstimated) text.AppendFormat(_T("\n높이를 추정한 건물이 해를 가립니다. 그 건물이 없다면 합계는 %s입니다.\n"), length(result.Hours(-24.0, 48.0, true)).GetString());
 	text += _T("\n") + list + _T("\n맑은 날 5분 간격으로 계산. 둘레 2km 건물과 10km 지형을 사용. 하나씩 숨긴 건물은 없는 것으로 봄\n\nEsc: 끝내기");
 	if (onResult) onResult(text);
 }

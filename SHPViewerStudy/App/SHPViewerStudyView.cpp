@@ -506,6 +506,13 @@ bool CSHPViewerStudyView::ConfirmDeleteObject()
 
 #pragma region 키보드 이벤트
 
+// 슬라이더나 목록에 초점이 있어도 Esc로 재기를 끝낼 수 있게 함
+BOOL CSHPViewerStudyView::PreTranslateMessage(MSG* message)
+{
+	if (message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE && message->hwnd != m_hWnd && m_isWorldMode && m_measure.Current() != MeasureTool::Kind::None) { SetFocus(); OnKeyDown(VK_ESCAPE, 1, 0); return TRUE; }
+	return CView::PreTranslateMessage(message);
+}
+
 // 키보트 키 누르기
 void CSHPViewerStudyView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
@@ -823,7 +830,7 @@ void CSHPViewerStudyView::CheckRebuild()
 	DWORD code = 1; GetExitCodeProcess(m_converter, &code);
 	CloseHandle(m_converter); m_converter = nullptr;
 	m_panelLeft.m_pageWorld.SetRebuilding(false);
-	if (code == 0) m_world.Scene().ReloadBuildings();
+	if (code == 0) { m_world.Scene().ReloadBuildings(); m_measure.OnBuildingsChanged(); }
 	else AfxMessageBox(_T("건물을 갱신하지 못했습니다. 건물을 지운 파일은 전체를 다시 변환해야 합니다. 3D 지도는 바뀌지 않았습니다."));
 }
 

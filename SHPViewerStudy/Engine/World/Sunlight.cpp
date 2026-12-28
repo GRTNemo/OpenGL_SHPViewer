@@ -25,6 +25,7 @@ namespace World
 		m_point = lonLat;
 		m_walls.clear();
 		for (std::vector<uint32_t>& walls : m_directions) walls.clear();
+		if (!IsBuildingArea(glm::dvec2(lonLat))) return;
 		const glm::dvec2 center = Geo::LonLatToTile(glm::dvec2(lonLat), kBuildingMaxZoom);
 		const double tileMeters = 2.0 * Geo::kPi * Geo::kSemiMajor * std::cos(lonLat.y * Geo::kDegToRad) / std::ldexp(1.0, kBuildingMaxZoom), reach = range / tileMeters;
 		std::vector<uint8_t> bytes;
@@ -61,8 +62,10 @@ namespace World
 		using State = SunlightResult::State;
 		SunlightResult result;
 		const double cosLat = std::cos(m_point.y * Geo::kDegToRad), metersPerDegree = Geo::kSemiMajor * Geo::kDegToRad;
+		// 외국은 한국 시각 0시에 해가 떠 있을 수 있으므로 그곳의 한밤중부터 하루를 셈
+		const double midnight = IsBuildingArea(glm::dvec2(m_point)) ? 0.0 : std::round((135.0 - m_point.x) / 15.0);
 		for (int32_t i = 0; i < 288; i++) {
-			const double from = i * kStep;
+			const double from = midnight + i * kStep;
 			const glm::dvec3 sun = SunDirection(m_point.x, m_point.y, from + kStep * 0.5, dayOfYear);
 			if (sun.z <= 0.0) continue;
 			const glm::dvec2 direction = glm::normalize(glm::dvec2(sun));
@@ -86,7 +89,7 @@ namespace World
 				if (height > 3000.0) break;
 				if (heights.Height(m_point.x + direction.x * along / (metersPerDegree * cosLat), m_point.y + direction.y * along / metersPerDegree) > height) { state = State::Terrain; break; }
 			}
-			if (!result.spans.empty() && result.spans.back().state == state) result.spans.back().to = from + kStep;
+			if (!result.spans.empty() && result.spans.back().state == state && from - result.spans.back().to < kStep * 0.5) result.spans.back().to = from + kStep;
 			else result.spans.push_back({ from, from + kStep, state });
 		}
 		return result;
@@ -101,8 +104,10 @@ namespace World
 
 	double SunlightResult::Longest(double from, double to, bool withEstimated) const
 	{
-		double longest = 0.0, current = 0.0;
+		double longest = 0.0, current = 0.0, last = 0.0;
 		for (const Span& span : spans) {
+			if (span.from - last > 1e-6) current = 0.0; // 밤이 끼어 있음
+			last = span.to;
 			if (span.state != State::Sun && !(withEstimated && span.state == State::Estimated)) { current = 0.0; continue; }
 			current += (std::max)(0.0, (std::min)(to, span.to) - (std::max)(from, span.from));
 			longest = (std::max)(longest, current);

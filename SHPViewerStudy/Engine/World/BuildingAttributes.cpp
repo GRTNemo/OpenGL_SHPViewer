@@ -28,10 +28,11 @@ namespace World
 			}
 		}
 		sqlite3* db = nullptr; sqlite3_stmt* select = nullptr;
-		if (sqlite3_open_v2(utf8TileFile.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_busy_timeout(db, 5000) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id, path FROM source WHERE id < 100", -1, &select, nullptr) == SQLITE_OK) {
+		if (sqlite3_open_v2(utf8TileFile.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK && sqlite3_busy_timeout(db, 5000) == SQLITE_OK && sqlite3_prepare_v2(db, "SELECT id, path, records FROM source WHERE id < 100", -1, &select, nullptr) == SQLITE_OK) {
 			while (sqlite3_step(select) == SQLITE_ROW) {
 				size_t id = static_cast<size_t>(sqlite3_column_int(select, 0));
-				if (m_sources.size() <= id) m_sources.resize(id + 1);
+				if (m_sources.size() <= id) { m_sources.resize(id + 1); m_records.resize(id + 1); }
+				m_records[id] = static_cast<uint32_t>(sqlite3_column_int64(select, 2));
 				m_sources[id] = ToWide(reinterpret_cast<const char*>(sqlite3_column_text(select, 1)), CP_UTF8);
 			}
 		}
@@ -58,11 +59,13 @@ namespace World
 			while (end < order.size() && records[order[end]].sourceId == source) end++;
 			const std::wstring path = DbfPath(source);
 			std::ifstream file(path, std::ios::binary); // 편집 화면에서 저장할 수 있도록 타일 하나를 읽는 동안만 엶
+			for (int32_t i = 0; i < 5 && !path.empty() && !file; i++) { Sleep(200); file.clear(); file.open(path, std::ios::binary); } // 마침 저장하는 중이면 잠시 기다림
 			uint8_t header[32];
 			if (path.empty() || !file.read(reinterpret_cast<char*>(header), 32)) { begin = end; continue; }
 			const uint32_t count = header[4] | (header[5] << 8) | (header[6] << 16) | (static_cast<uint32_t>(header[7]) << 24);
 			const uint32_t headerSize = header[8] | (header[9] << 8), recordSize = header[10] | (header[11] << 8);
-			if (headerSize < 33 || recordSize < 2) { begin = end; continue; }
+			if (headerSize < 33 || recordSize < 2 || count < m_records[source]) { // 건물이 지워진 파일은 번호가 밀려 다른 건물의 속성이 나오므로 쓰지 않음
+				 begin = end; continue; }
 			std::vector<char> fields(headerSize - 32);
 			file.read(fields.data(), fields.size());
 			struct Column { const char* name; uint32_t offset = 0, width = 0; } columns[] = { { "USEAPR_DAY" }, { "GRND_FLR" }, { "STRCT_CD" }, { "TOTALAREA" } };
@@ -109,6 +112,7 @@ namespace World
 		if (!file.read(reinterpret_cast<char*>(header), 32)) return result;
 		const uint32_t count = header[4] | (header[5] << 8) | (header[6] << 16) | (static_cast<uint32_t>(header[7]) << 24);
 		const uint32_t headerSize = header[8] | (header[9] << 8), recordSize = header[10] | (header[11] << 8);
+		if (count < m_records[record.sourceId]) return { { L"속성", L"원본에서 건물이 지워져 번호가 달라졌습니다. 전체를 다시 변환하세요." } };
 		if (record.recordId >= count || headerSize < 33) return result;
 
 		UINT codePage = 949; // .cpg에 UTF-8이라고 적혀 있을 때만 UTF-8

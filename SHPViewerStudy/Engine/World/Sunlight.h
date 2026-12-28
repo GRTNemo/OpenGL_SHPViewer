@@ -14,7 +14,7 @@ namespace World
 	// 하루의 일조 결과
 	struct SunlightResult {
 		enum class State : uint8_t { Sun, Estimated, Building, Terrain }; // 비침, 추정 높이 건물에만 가림, 건물에 가림, 산에 가림
-		struct Span { double from, to; State state; }; // 한국 시각
+		struct Span { double from, to; State state; }; // 한국 시각. 외국은 0보다 작거나 24보다 클 수 있음
 		std::vector<Span> spans; // 해가 떠 있는 동안
 		double Hours(double from, double to, bool withEstimated = false) const;   // from~to시 사이 비치는 시간의 합
 		double Longest(double from, double to, bool withEstimated = false) const; // 끊기지 않고 비치는 가장 긴 시간. withEstimated: 추정 높이 건물이 없다고 봄

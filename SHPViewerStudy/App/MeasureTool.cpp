@@ -61,7 +61,7 @@ void MeasureTool::ShowDistance()
 	double flatSum = 0.0, straightSum = 0.0;
 	for (size_t i = 0; i < m_points.size(); i++) {
 		World::Label label;
-		label.lonLat = m_points[i]; label.size = 18.0f; label.color = glm::vec4(0.75f, 0.15f, 0.0f, 1.0f);
+		label.lonLat = m_points[i]; label.size = 18.0f; label.color = glm::vec4(1.0f, 0.85f, 0.75f, 1.0f);
 		label.text = std::to_wstring(i + 1);
 		if (i > 0) {
 			const glm::dvec3 a = m_points[i - 1], b = m_points[i];
@@ -107,13 +107,13 @@ void MeasureTool::ShowSunlight()
 	for (int32_t hour = 0; hour < 24; hour += 3) {
 		if (World::SunDirection(point.x, point.y, hour, day).z <= 0.0) continue;
 		World::Label label;
-		label.text = std::to_wstring(hour) + L"시"; label.lonLat = onSky(hour); label.size = 16.0f; label.color = glm::vec4(0.35f, 0.2f, 0.0f, 1.0f);
+		label.text = std::to_wstring(hour) + L"시"; label.lonLat = onSky(hour); label.size = 16.0f; label.color = glm::vec4(1.0f, 0.95f, 0.8f, 1.0f);
 		Draw(label);
 	}
 	auto length = [](double hours) { CString text; const int32_t minutes = static_cast<int32_t>(std::lround(hours * 60.0)); text.Format(_T("%d시간 %02d분"), minutes / 60, minutes % 60); return text; };
 	World::Label label;
 	label.text = L"해 드는 시간 " + std::wstring(length(result.Hours(-24.0, 48.0))) + (hasEstimated ? L" (추정)" : L"");
-	label.lonLat = point; label.size = 20.0f; label.color = glm::vec4(0.6f, 0.3f, 0.0f, 1.0f);
+	label.lonLat = point; label.size = 20.0f; label.color = glm::vec4(1.0f, 0.9f, 0.45f, 1.0f);
 	Draw(label);
 
 	CString text;

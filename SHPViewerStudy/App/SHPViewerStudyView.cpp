@@ -934,7 +934,7 @@ void CSHPViewerStudyView::StartInspect()
 			if (values[0] == "measure")   OnWorldControl(isOn ? CWorldPage::Measure : CWorldPage::Sunlight, values[1] != "0"); // 1 거리, 2 일조, 0 끝내기
 			if (values[0] == "point" && values.size() >= 3) m_measure.OnClick(m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "window")    SaveWindow(values[1]); // 패널까지 들어간 창 전체를 저장
-			if (values[0] == "class" && values.size() >= 3) styles.ShowClass(std::stoi(values[1]), values[2] == "1"); // 범례의 등급 보이기·숨기기
+			if (values[0] == "class" && values.size() >= 3) OnWorldControl(CWorldPage::Legend, std::stoi(values[1]) * 2 + (values[2] == "1" ? 1 : 0)); // 범례의 등급 보이기·숨기기
 			if ((values[0] == "hide" || values[0] == "paint") && values.size() >= 3) { // 화면 위치의 건물을 숨기거나 빨갛게 칠함
 				World::PickResult pick = m_world.Scene().Pick(std::stod(values[1]), std::stod(values[2]));
 				if (pick.isBuilding && values[0] == "hide") styles.Hide(World::BuildingStyles::Id(pick.building));

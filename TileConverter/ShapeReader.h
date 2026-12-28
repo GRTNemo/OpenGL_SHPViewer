@@ -92,6 +92,7 @@ public:
 		// 필드 목록. 레코드의 첫 바이트는 삭제 표시라 1부터 시작
 		uint32_t offset = 1;
 		for (uint32_t position = 32; position + 32 <= headerLength && m_dbf.GetData()[position] != 0x0D; position += 32) {
+			if (offset + m_dbf.GetData()[position + 16] > recordLength) return; // 열 길이의 합이 레코드보다 긴 손상된 파일
 			char name[12] = {};
 			memcpy(name, m_dbf.GetData() + position, 11);
 			m_fields.push_back({ name, offset, m_dbf.GetData()[position + 16] });
@@ -120,6 +121,8 @@ public:
 			44 + static_cast<uint64_t>(view.partCount) * 4 + static_cast<uint64_t>(view.pointCount) * 16 > length) return false;
 		view.parts  = data + 44;
 		view.points = data + 44 + static_cast<size_t>(view.partCount) * 4;
+		for (int32_t part = 0; part < view.partCount; part++) // 손상된 번호로 파일 밖을 읽지 않게 함
+			if (view.GetPartStart(part) < 0 || view.GetPartStart(part) > view.GetPartEnd(part) || view.GetPartEnd(part) > view.pointCount) return false;
 		return true;
 	}
 

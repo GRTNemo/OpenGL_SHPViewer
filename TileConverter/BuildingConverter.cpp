@@ -60,7 +60,7 @@ namespace
 	}
 
 	// 외곽선을 정리하고 지붕을 삼각형으로 나눔. 성공하면 빈 문자열, 실패하면 이유
-	std::string BuildMesh(const ShapeView& shape, double metersPerTile, Building& building)
+	std::string BuildMesh(const ShapeView& shape, Building& building)
 	{
 		// 고리 정리: 겹친 점과 일직선 위의 점 제거 (m 단위, 동쪽 x·북쪽 y)
 		double centerX = (shape.box[0] + shape.box[2]) * 0.5;
@@ -295,21 +295,28 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 	std::mutex failedMutex;
 	std::atomic<uint64_t> failedCount{ 0 };
 	std::atomic<uint64_t> sourceCount[3]{}; // 높이를 정한 방법마다 건물 수
-	std::atomic<uint64_t> read{ 0 };
 	auto recordFailure = [&](size_t source, uint32_t record, const std::string& reason) {
 		std::lock_guard<std::mutex> lock(failedMutex);
 		failedFile << reinterpret_cast<const char*>(files[source]->m_path.filename().u8string().c_str()) << ',' << record << ',' << reason << '\n';
 		failedCount++;
 	};
-	for (const std::filesystem::path& path : FindShapes(options.shpRoot / L"건물" / L"건물 모음")) {
+	// 일부만 고칠 때는 다른 곳의 타일이 가리키는 원본 번호와 레코드 번호가 그대로여야 함
+	const std::vector<std::filesystem::path> paths = FindShapes(options.shpRoot / L"건물" / L"건물 모음");
+	auto getName = [&](const std::filesystem::path& path) { // 원본 폴더 기준 경로 (UTF-8)
+		return std::string(reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()));
+	};
+	const std::vector<TileStore::Source> oldSources = options.isUpdate ? store.GetSources("building") : std::vector<TileStore::Source>();
+	for (const TileStore::Source& source : oldSources)
+		if (source.id >= static_cast<int32_t>(paths.size()) || getName(paths[source.id]) != source.path)
+			throw std::runtime_error("건물 파일이 더해지거나 없어져 번호가 바뀜. 전체를 다시 변환해야 함");
+	for (const std::filesystem::path& path : paths) {
 		files.push_back(std::make_unique<ShapeFile>(path));
 		const ShapeFile& file = *files.back();
 		const size_t source = files.size() - 1;
 		if (!file.m_isValid) throw std::runtime_error("건물 파일을 읽을 수 없음: " + path.string());
-		if (options.isUpdate && store.GetSourceRecords(static_cast<int32_t>(source)) > file.GetCount())
+		if (source < oldSources.size() && oldSources[source].records > file.GetCount())
 			throw std::runtime_error("건물이 지워져 레코드 번호가 바뀜. 전체를 다시 변환해야 함");
-		store.SetSource(static_cast<int32_t>(source), "building",
-			reinterpret_cast<const char*>(std::filesystem::relative(path, options.shpRoot).generic_u8string().c_str()),
+		store.SetSource(static_cast<int32_t>(source), "building", getName(path),
 			std::filesystem::file_size(path), std::filesystem::last_write_time(path).time_since_epoch().count(), file.GetCount());
 		const int32_t heightField = file.FindField("HEIGHT");
 		const int32_t floorField  = file.FindField("GRND_FLR");
@@ -379,7 +386,7 @@ void ConvertBuildings(const Options& options, TileStore& store, const HeightLeve
 			building->record.usage        = entry.usage;
 			ShapeView shape;
 			files[entry.sourceId]->Read(entry.recordId, shape);
-			std::string reason = BuildMesh(shape, 0.0, *building);
+			std::string reason = BuildMesh(shape, *building);
 			if (!reason.empty()) { recordFailure(entry.sourceId, entry.recordId, reason); continue; }
 			float heightSum    = 0.0f;
 			float lowestHeight = 1e9f;

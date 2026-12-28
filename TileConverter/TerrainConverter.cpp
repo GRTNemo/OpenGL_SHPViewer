@@ -331,17 +331,10 @@ namespace
 		const Elevation* m_elevation = nullptr; // ETOPO 고도
 	};
 
-	// 묶음 하나의 삼각분할 결과
-	struct GroupResult
+	// 타일 묶음 하나를 삼각분할해 높이 격자를 만들고 level에 담음. 변 고정에 실패해 점만 썼으면 false
+	bool BuildGroup(const glm::ivec2& group, const std::vector<ContourSet>& sets, const LandMask& mask, const Elevation& elevation, HeightLevel& level)
 	{
-		size_t vertices   = 0;     // 삼각분할에 쓴 점 수
-		bool   isFallback = false; // 변 고정에 실패해 점만 썼는지
-	};
-
-	// 타일 묶음 하나를 삼각분할해 높이 격자를 만들고 level에 담음
-	GroupResult BuildGroup(const glm::ivec2& group, const std::vector<ContourSet>& sets, const LandMask& mask, const Elevation& elevation, HeightLevel& level)
-	{
-		GroupResult result;
+		bool isFixed = true; // 등고선을 삼각형의 변으로 고정했는지
 		const glm::ivec2 firstCell = group * kGroupCells;
 		const glm::dvec2 low  = glm::dvec2(group * kGroupTiles) - kMargin;
 		const glm::dvec2 high = glm::dvec2((group + 1) * kGroupTiles) + kMargin;
@@ -368,7 +361,7 @@ namespace
 				}
 			}
 		}
-		if (!hasLand) return result;
+		if (!hasLand) return isFixed;
 
 		// 등고선이 없는 타일에는 ETOPO 고도를 약 240m마다 점으로 넣음 (원본 간격은 약 460m)
 		if (elevation.IsValid()) {
@@ -401,7 +394,7 @@ namespace
 				}
 			}
 		}
-		if (vertices.size() < 3) return result;
+		if (vertices.size() < 3) return isFixed;
 
 		// 겹치는 점을 합치고 높이 배열도 같이 줄임
 		std::vector<CDT::V2d<double>> merged = vertices;
@@ -409,7 +402,6 @@ namespace
 		std::vector<float> mergedHeights(merged.size(), 0.0f);
 		for (size_t i = vertices.size(); i-- > 0; ) mergedHeights[info.mapping[i]] = heights[i];
 		edges.erase(std::remove_if(edges.begin(), edges.end(), [](const CDT::Edge& edge) { return edge.v1() == edge.v2(); }), edges.end());
-		result.vertices = merged.size();
 
 		// 삼각분할
 		using Triangulation = CDT::Triangulation<double>;
@@ -422,7 +414,7 @@ namespace
 		};
 		std::unique_ptr<Triangulation> cdt;
 		try { cdt = triangulate(true); }
-		catch (const std::exception&) { result.isFallback = true; cdt = triangulate(false); } // 변 고정에 실패하면 점만으로 삼각분할
+		catch (const std::exception&) { isFixed = false; cdt = triangulate(false); } // 변 고정에 실패하면 점만으로 삼각분할
 
 		if (cdt->vertices.size() > mergedHeights.size()) { // 등고선끼리 만난 자리에 새로 생긴 점은 이웃 점의 평균
 			size_t knownCount = mergedHeights.size();
@@ -533,7 +525,7 @@ namespace
 						block[y * 64 + x] = World::PackHeight(grid[static_cast<size_t>(kPadding + tileY * 64 + y) * size + kPadding + tileX * 64 + x]);
 			}
 		}
-		return result;
+		return isFixed;
 	}
 }
 
@@ -638,11 +630,9 @@ void ConvertTerrain(const Options& options, TileStore& store, HeightLevel& groun
 	std::vector<glm::ivec2> groups;
 	for (int32_t y = firstGroup.y; y <= lastGroup.y; y++)
 		for (int32_t x = firstGroup.x; x <= lastGroup.x; x++) groups.push_back({ x, y });
-	std::atomic<int32_t> doneCount{ 0 };     // 끝난 묶음 수
-	std::atomic<int32_t> fallbackCount{ 0 }; // 점만으로 삼각분할한 묶음 수
+	std::atomic<int32_t> doneCount{ 0 }; // 끝난 묶음 수
 	RunParallel(groups.size(), options.threads, 1, [&](size_t i) {
-		GroupResult result = BuildGroup(groups[i], sets, mask, elevation, ground);
-		if (result.isFallback) { fallbackCount++; printf("  묶음 %d,%d: 변 고정 실패, 점만 사용\n", groups[i].x, groups[i].y); }
+		if (!BuildGroup(groups[i], sets, mask, elevation, ground)) printf("  묶음 %d,%d: 변 고정 실패, 점만 사용\n", groups[i].x, groups[i].y);
 		if (++doneCount % 50 == 0) { printf("  삼각분할 %d / %zu 묶음\n", doneCount.load(), groups.size()); fflush(stdout); }
 	});
 	timer.Print("삼각분할과 높이 격자");

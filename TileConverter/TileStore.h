@@ -41,7 +41,6 @@ public:
 		int result = sqlite3_step(m_insert);
 		sqlite3_reset(m_insert);
 		if (result != SQLITE_DONE) throw std::runtime_error(std::string("타일 저장 실패: ") + sqlite3_errmsg(m_db));
-		m_bytes += data.size();
 		if (++m_pending >= 20000 && !m_isUpdate) { Run("COMMIT; BEGIN"); m_pending = 0; }
 	}
 	// 저장된 타일 읽기. 없으면 false
@@ -75,20 +74,27 @@ public:
 		Bind("INSERT OR REPLACE INTO source VALUES(CAST(? AS INTEGER),?,?,CAST(? AS INTEGER),CAST(? AS INTEGER),CAST(? AS INTEGER))",
 			{ std::to_string(id), kind, path, std::to_string(size), std::to_string(modified), std::to_string(records) });
 	}
-	// 지난 변환 때의 레코드 수. 없으면 -1
-	int64_t GetSourceRecords(int32_t id)
+	// 지난 변환 때의 원본 파일
+	struct Source
+	{
+		int32_t     id;      // 타일의 건물이 가리키는 원본 번호
+		std::string path;    // 원본 폴더 기준 경로 (UTF-8)
+		int64_t     records; // 레코드 수
+	};
+	// 지난 변환 때의 원본 목록 (번호순)
+	std::vector<Source> GetSources(const std::string& kind)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
+		std::vector<Source> sources;
 		sqlite3_stmt* statement = nullptr;
-		int64_t count = -1;
-		if (sqlite3_prepare_v2(m_db, "SELECT records FROM source WHERE id=?", -1, &statement, nullptr) == SQLITE_OK) {
-			sqlite3_bind_int(statement, 1, id);
-			if (sqlite3_step(statement) == SQLITE_ROW) count = sqlite3_column_int64(statement, 0);
+		if (sqlite3_prepare_v2(m_db, "SELECT id,path,records FROM source WHERE kind=? ORDER BY id", -1, &statement, nullptr) == SQLITE_OK) {
+			sqlite3_bind_text(statement, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+			while (sqlite3_step(statement) == SQLITE_ROW)
+				sources.push_back({ sqlite3_column_int(statement, 0), reinterpret_cast<const char*>(sqlite3_column_text(statement, 1)), sqlite3_column_int64(statement, 2) });
 		}
 		sqlite3_finalize(statement);
-		return count;
+		return sources;
 	}
-	uint64_t GetBytes() const { return m_bytes; }
 
 private:
 	// 값을 순서대로 채워 SQL 하나를 실행
@@ -108,5 +114,4 @@ private:
 	sqlite3_stmt* m_select = nullptr; // 타일 읽기 명령
 	std::mutex m_mutex;     // 명령을 한 번에 한 스레드만 쓰게 함
 	int32_t  m_pending = 0; // 마지막 저장 뒤에 쌓인 타일 수
-	uint64_t m_bytes   = 0; // 저장한 타일의 전체 크기 (바이트)
 };

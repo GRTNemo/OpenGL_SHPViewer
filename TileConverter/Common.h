@@ -19,7 +19,6 @@ struct Options
 	std::filesystem::path elevation; // 등고선이 없는 땅을 채울 고도 (없어도 됨)
 	double  box[4]     = { 124.5, 32.9, 132.0, 38.7 }; // 변환할 범위 (경도 최소, 위도 최소, 경도 최대, 위도 최대). 기본은 대한민국 전체
 	int32_t threads    = 12;    // 동시에 돌릴 스레드 수
-	bool    isTerrain  = true;  // 지형 타일도 만들지 여부 (지금은 쓰는 곳 없음)
 	bool    isBuilding = true;  // 건물 타일도 만들지 여부
 	bool    isUpdate   = false; // 이미 만든 타일 파일에서 범위 안의 건물만 다시 만듦
 };

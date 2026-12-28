@@ -39,9 +39,6 @@
       <AdditionalLibraryDirectories>C:\Users\egis\dev\vcpkg\installed\x64-windows\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>sqlite3.lib;z.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Command>xcopy /Y /D /Q "$(SolutionDir)SHPViewerStudy\Resource\lib\*.dll" "$(OutDir)."</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Main.cpp" />
@@ -58,4 +55,11 @@
     <ClInclude Include="..\SHPViewerStudy\Engine\Geo\GeoProjection.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- 빌드 정리 단계가 끝난 뒤에 복사해야 DLL이 지워지지 않는다 -->
+  <Target Name="CopyLibraries" AfterTargets="Build">
+    <ItemGroup>
+      <LibraryFile Include="$(SolutionDir)SHPViewerStudy\Resource\lib\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LibraryFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -52,7 +52,7 @@ struct TileKeyHash
 struct VWorldTile
 {
     GLuint texture = 0;
-    uint64_t lastUsed = 0; // 마지막으로 그린 시점
+    uint64_t lastUsed = 0; // 마지막으로 그린 시점 (m_updateCount 값)
 
     glm::dvec2 bottomLeft;
     glm::dvec2 bottomRight;
@@ -80,7 +80,7 @@ public:
     void Render(CameraManager& camera);
     void Shutdown();
     bool IsIdle() const;            // 내려받는 중인 타일이 없는지
-    int64_t GetMemoryBytes() const { return static_cast<int64_t>(m_tiles.size()) * 256 * 256 * 4; }
+    int64_t GetMemoryBytes() const { return static_cast<int64_t>(m_tiles.size()) * 256 * 256 * 4; } // 타일 그림이 쓰는 메모리 (한 장 256x256, 4바이트)
 
 private:
     bool InitBuffer();
@@ -95,7 +95,7 @@ private:
     void TileBounds(int32_t zoom, int32_t tileX, int32_t tileY, double& longitudeMin, double& latitudeMin, double& longitudeMax, double& latitudeMax);
     TileKey LonLatToTile(double longitude, double latitude, int32_t zoom);
 
-    void RemoveOldTiles();
+    void RemoveOldTiles(); // 오래 안 쓴 타일을 지움
     void DownloadThread();
 
 private:
@@ -112,8 +112,8 @@ private:
     std::unordered_map<TileKey, VWorldTile, TileKeyHash> m_tiles;
     std::vector<TileKey> m_visibleTiles; // 화면에 필요한 타일
     std::vector<TileKey> m_drawTiles;    // 실제로 그릴 타일 (못 받은 자리는 상위 타일)
-    uint64_t m_updateCount = 0;
-    static constexpr size_t kMaxCachedTiles = 600; // 약 150MB
+    uint64_t m_updateCount = 0;          // 그릴 목록을 갱신한 횟수
+    static constexpr size_t kMaxCachedTiles = 600; // 메모리에 두는 타일 수 (약 150MB)
 
     CoordinateTransformer m_coordinateTransformer;
 

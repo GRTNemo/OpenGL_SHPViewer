@@ -25,8 +25,8 @@ private:
 	DrawInfo m_transformLineInfo;    // 편집하는 객체의 라인 DrawInfo
 	glm::dvec3 m_editCenter;
 	int32_t m_editLayerId  = -1; // 편집 중인 객체 (커서가 가리키는 객체와 별개)
-	int32_t m_editObjectId = -1;
-	int32_t m_editNodeId   = -1;
+	int32_t m_editObjectId = -1; // 편집 중인 객체의 ID
+	int32_t m_editNodeId   = -1; // 편집 중인 객체가 들어 있는 쿼드트리 노드
 	std::vector<Vertex> m_editOriginalVertices;
 	std::vector<Vertex> m_editOriginalLineVertices;
 
@@ -48,10 +48,19 @@ public:
 	void Shutdown() { m_editOverlay.Shutdown(); m_createOverlay.Shutdown(); }
 	void DrawEditObject(GLint colorMultiplierLocation) { if (m_uiState->isEditObjectMode && m_isEdittingObject) m_editOverlay.Draw(colorMultiplierLocation); }
 	void SetIsEditting(bool value) { m_isEdittingObject = value; }
-	bool HasUnsavedEdit() const;     // 저장하지 않은 이동/회전/스케일이 있는지
-	bool HasPickedObject() const    { return *m_pickingLayerId != -1 && *m_pickingObjectId != -1; }
+	bool HasUnsavedEdit() const; // 저장하지 않은 이동/회전/스케일이 있는지
+	bool HasPickedObject() const { return *m_pickingLayerId != -1 && *m_pickingObjectId != -1; } // 커서가 객체를 가리키는지
+
+	// 커서가 편집 중인 객체를 가리키는지
 	bool IsEditTargetPicked() const { return m_isEdittingObject && *m_pickingLayerId == m_editLayerId && *m_pickingObjectId == m_editObjectId; }
-	void RestoreEditTarget()        { *m_pickingLayerId = m_editLayerId; *m_pickingObjectId = m_editObjectId; *m_pickingNodeId = m_editNodeId; }
+
+	// 피킹 대상을 편집 중인 객체로 되돌림
+	void RestoreEditTarget()
+	{
+		*m_pickingLayerId  = m_editLayerId;
+		*m_pickingObjectId = m_editObjectId;
+		*m_pickingNodeId   = m_editNodeId;
+	}
 
 	// 객체 편집
 	void SetEditObject(std::vector<std::unique_ptr<Layer>>& layers);

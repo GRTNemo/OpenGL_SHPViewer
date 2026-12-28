@@ -247,6 +247,7 @@ void LayerManager::Render(CameraManager& camera, UISize& uiSize, glm::dvec3 hitP
     else { m_needRedraw = false; }
 }
 
+// 3D 지도 한 프레임: 창 전체를 지우고 draw로 그린 뒤 화면 교체
 void LayerManager::RenderWorld(const std::function<void()>& draw, UISize& uiSize, int32_t panelWidthRight)
 {
     PerfStats::Get().BeginFrame();
@@ -425,9 +426,9 @@ bool LayerManager::SetHoverObject()
 
     Layer* layer = GetLayerById(m_pickingLayerId); // 인덱스 대신 아이디 조회
     if (!layer || m_pickingObjectId == -1) {
-        bool wasHovering = m_isHovering;
+        bool isHoverEnded = m_isHovering; // 강조하던 객체에서 벗어났는지
         m_isHovering = false;
-        return wasHovering;
+        return isHoverEnded;
     }
 
     if (m_isHovering && m_hoverLayerId == m_pickingLayerId && m_hoverObjectId == m_pickingObjectId) return false; // 같은 객체면 그대로

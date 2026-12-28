@@ -2,6 +2,8 @@
 #include "patch.glsl"
 layout(location = 0) in vec3 inputPosition; // 타일 안 위치(-1~1), 높이(m)
 uniform float u_range;
+
+// 고른 건물의 외곽선을 타일 곡면 위에 놓음
 void main()
 {
 	vec3 up;

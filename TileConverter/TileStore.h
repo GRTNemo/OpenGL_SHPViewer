@@ -25,12 +25,14 @@ public:
 	}
 	~TileStore()
 	{
-		sqlite3_finalize(m_insert); sqlite3_finalize(m_select);
+		sqlite3_finalize(m_insert);
+		sqlite3_finalize(m_select);
 		if (m_db) sqlite3_exec(m_db, m_isUpdate ? "ROLLBACK" : "COMMIT", nullptr, nullptr, nullptr); // 고치기를 마쳤으면 Finish에서 이미 저장함
 		sqlite3_close(m_db);
 	}
-	void Finish() { Run("COMMIT"); }
+	void Finish() { Run("COMMIT"); } // 고친 내용을 한 번에 저장
 
+	// 타일 저장. 같은 번호가 있으면 바꿈
 	void Put(int64_t id, const std::vector<uint8_t>& data)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -42,37 +44,54 @@ public:
 		m_bytes += data.size();
 		if (++m_pending >= 20000 && !m_isUpdate) { Run("COMMIT; BEGIN"); m_pending = 0; }
 	}
+	// 저장된 타일 읽기. 없으면 false
 	bool Get(int64_t id, std::vector<uint8_t>& data)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		sqlite3_bind_int64(m_select, 1, id);
 		bool isFound = sqlite3_step(m_select) == SQLITE_ROW;
-		if (isFound) { const uint8_t* p = static_cast<const uint8_t*>(sqlite3_column_blob(m_select, 0)); data.assign(p, p + sqlite3_column_bytes(m_select, 0)); }
+		if (isFound) {
+			const uint8_t* blob = static_cast<const uint8_t*>(sqlite3_column_blob(m_select, 0));
+			data.assign(blob, blob + sqlite3_column_bytes(m_select, 0));
+		}
 		sqlite3_reset(m_select);
 		return isFound;
 	}
 	void Delete(int64_t id) { Run("DELETE FROM tiles WHERE id=" + std::to_string(id)); }
+	// 결과가 없는 SQL 실행. 실패하면 예외
 	void Run(const std::string& sql)
 	{
 		char* message = nullptr;
-		if (sqlite3_exec(m_db, sql.c_str(), nullptr, nullptr, &message) != SQLITE_OK) { std::string text = message ? message : ""; sqlite3_free(message); throw std::runtime_error("SQL 오류: " + text); }
+		if (sqlite3_exec(m_db, sql.c_str(), nullptr, nullptr, &message) != SQLITE_OK) {
+			std::string text = message ? message : "";
+			sqlite3_free(message);
+			throw std::runtime_error("SQL 오류: " + text);
+		}
 	}
 	void SetMeta(const std::string& name, const std::string& value) { Bind("INSERT OR REPLACE INTO meta VALUES(?,?)", { name, value }); }
+	// 타일을 만든 원본 파일의 정보 기록
 	void SetSource(int32_t id, const std::string& kind, const std::string& path, int64_t size, int64_t modified, int64_t records)
 	{
-		Bind("INSERT OR REPLACE INTO source VALUES(CAST(? AS INTEGER),?,?,CAST(? AS INTEGER),CAST(? AS INTEGER),CAST(? AS INTEGER))", { std::to_string(id), kind, path, std::to_string(size), std::to_string(modified), std::to_string(records) });
+		Bind("INSERT OR REPLACE INTO source VALUES(CAST(? AS INTEGER),?,?,CAST(? AS INTEGER),CAST(? AS INTEGER),CAST(? AS INTEGER))",
+			{ std::to_string(id), kind, path, std::to_string(size), std::to_string(modified), std::to_string(records) });
 	}
-	int64_t GetSourceRecords(int32_t id) // 지난 변환 때의 레코드 수. 없으면 -1
+	// 지난 변환 때의 레코드 수. 없으면 -1
+	int64_t GetSourceRecords(int32_t id)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
-		sqlite3_stmt* statement = nullptr; int64_t count = -1;
-		if (sqlite3_prepare_v2(m_db, "SELECT records FROM source WHERE id=?", -1, &statement, nullptr) == SQLITE_OK) { sqlite3_bind_int(statement, 1, id); if (sqlite3_step(statement) == SQLITE_ROW) count = sqlite3_column_int64(statement, 0); }
+		sqlite3_stmt* statement = nullptr;
+		int64_t count = -1;
+		if (sqlite3_prepare_v2(m_db, "SELECT records FROM source WHERE id=?", -1, &statement, nullptr) == SQLITE_OK) {
+			sqlite3_bind_int(statement, 1, id);
+			if (sqlite3_step(statement) == SQLITE_ROW) count = sqlite3_column_int64(statement, 0);
+		}
 		sqlite3_finalize(statement);
 		return count;
 	}
-	uint64_t Bytes() const { return m_bytes; }
+	uint64_t GetBytes() const { return m_bytes; }
 
 private:
+	// 값을 순서대로 채워 SQL 하나를 실행
 	void Bind(const char* sql, const std::vector<std::string>& values)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -83,10 +102,11 @@ private:
 		sqlite3_finalize(statement);
 		if (result != SQLITE_DONE) throw std::runtime_error(std::string("SQL 오류: ") + sqlite3_errmsg(m_db));
 	}
-	const bool m_isUpdate;
-	sqlite3* m_db = nullptr;
-	sqlite3_stmt *m_insert = nullptr, *m_select = nullptr;
-	std::mutex m_mutex;
-	int32_t  m_pending = 0;
-	uint64_t m_bytes = 0;
+	const bool m_isUpdate;            // 이미 있는 파일을 고치는 중인지
+	sqlite3* m_db          = nullptr; // 타일 파일
+	sqlite3_stmt* m_insert = nullptr; // 타일 저장 명령
+	sqlite3_stmt* m_select = nullptr; // 타일 읽기 명령
+	std::mutex m_mutex;     // 명령을 한 번에 한 스레드만 쓰게 함
+	int32_t  m_pending = 0; // 마지막 저장 뒤에 쌓인 타일 수
+	uint64_t m_bytes   = 0; // 저장한 타일의 전체 크기 (바이트)
 };

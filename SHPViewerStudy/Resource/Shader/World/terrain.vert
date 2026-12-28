@@ -1,11 +1,11 @@
 #include "common.glsl"
 #include "patch.glsl"
 layout(location = 0) in vec3 inputGrid;      // 타일 안 위치(0~1), z: 1이면 틈을 가리는 치마
-uniform vec4  u_heightRect;               // 높이 타일 안에서 이 타일이 차지하는 위치(xy)와 크기(zw)
-uniform vec4  u_imageRect;                // 지도 그림 안에서 이 타일이 차지하는 위치와 크기
-uniform vec4  u_waveRect;                 // 물결 무늬 안에서 이 타일의 위치(xy)와 크기(z)
-uniform float u_skirt;
-uniform float u_heightStep;               // 높이 저장 단위 (m)
+uniform vec4  u_heightRect; // 높이 타일 안에서 이 타일이 차지하는 위치(xy)와 크기(zw)
+uniform vec4  u_imageRect;  // 지도 그림 안에서 이 타일이 차지하는 위치와 크기
+uniform vec4  u_waveRect;   // 물결 무늬 안에서 이 타일의 위치(xy)와 크기(z)
+uniform float u_skirt;      // 틈을 가리려고 가장자리를 내리는 길이 (m)
+uniform float u_heightStep; // 높이 저장 단위 (m)
 uniform highp usampler2D u_heights;
 #ifdef SHADOW
 uniform mat4 u_shadowMatrix;
@@ -19,19 +19,27 @@ out float v_height;
 out vec2 v_waveUv;
 #endif
 
+// 높이 격자 한 점의 해발(m). 타일 밖은 가장자리 값
 float cellHeight(ivec2 cell) { return float(texelFetch(u_heights, clamp(cell, ivec2(0), ivec2(64)) + 1, 0).r) * u_heightStep - 200.0; }
 
+// 높이 타일 안 위치(0~1)의 해발(m). 격자 한 칸을 북서-남동 대각선으로 나눈 삼각형 위의 높이
 float terrainHeight(vec2 uv)
 {
-	vec2 g = uv * 64.0; ivec2 c = ivec2(floor(g + 1e-4)); vec2 f = clamp(g - vec2(c), 0.0, 1.0);
-	float h00 = cellHeight(c);
-	if (f.x < 1e-3 && f.y < 1e-3) return h00;
-	float h11 = cellHeight(c + 1);
-	if (f.x >= f.y) { float h10 = cellHeight(c + ivec2(1, 0)); return h00 + (h10 - h00) * f.x + (h11 - h10) * f.y; }
-	float h01 = cellHeight(c + ivec2(0, 1));
-	return h00 + (h01 - h00) * f.y + (h11 - h01) * f.x;
+	vec2 grid = uv * 64.0;
+	ivec2 cell = ivec2(floor(grid + 1e-4));
+	vec2 inCell = clamp(grid - vec2(cell), 0.0, 1.0);
+	float northWest = cellHeight(cell);
+	if (inCell.x < 1e-3 && inCell.y < 1e-3) return northWest;
+	float southEast = cellHeight(cell + 1);
+	if (inCell.x >= inCell.y) {
+		float northEast = cellHeight(cell + ivec2(1, 0));
+		return northWest + (northEast - northWest) * inCell.x + (southEast - northEast) * inCell.y;
+	}
+	float southWest = cellHeight(cell + ivec2(0, 1));
+	return northWest + (southWest - northWest) * inCell.y + (southEast - southWest) * inCell.x;
 }
 
+// 격자를 타일 곡면 위에 놓고 땅 높이만큼 올림
 void main()
 {
 	vec3 up;

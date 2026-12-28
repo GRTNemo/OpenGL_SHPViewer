@@ -112,7 +112,8 @@ void CameraManager::RotateThird(double deltaX, double deltaY, double deltaZ, glm
 void CameraManager::SetPose(const glm::dvec3& position, double headingDeg, double tiltDeg)
 {
     transform.position = position;
-    transform.rotation = glm::angleAxis(glm::radians(-headingDeg), glm::dvec3(0.0, 0.0, 1.0)) * glm::angleAxis(glm::radians(tiltDeg), glm::dvec3(1.0, 0.0, 0.0));
+    transform.rotation = glm::angleAxis(glm::radians(-headingDeg), glm::dvec3(0.0, 0.0, 1.0)) *
+                         glm::angleAxis(glm::radians(tiltDeg), glm::dvec3(1.0, 0.0, 0.0));
     UpdateMatrix();
 }
 

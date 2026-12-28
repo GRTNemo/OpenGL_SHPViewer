@@ -75,7 +75,7 @@ void QuadTree::InsertData(int32_t currentNodeId, int32_t dataId, BoundingBox& da
 	case 3: curObjBox = &m_layer.polyLineObjects[dataId].mbrBox; break;
 	case 5: curObjBox = &m_layer.polygonObjects[dataId].mbrBox;  break;
 	}
-	const bool isHeightEdited = m_layer.m_shapeType == 5 && m_layer.polygonObjects[dataId].isHeightEdited;
+	const bool isHeightEdited = m_layer.m_shapeType == 5 && m_layer.polygonObjects[dataId].isHeightEdited; // 편집한 높이는 속성값으로 덮어쓰지 않음
 	
 	// 최대 깊이일 경우 현재 노드에 객체 삽입
 	if (curNode.m_level == m_maxLevel) {

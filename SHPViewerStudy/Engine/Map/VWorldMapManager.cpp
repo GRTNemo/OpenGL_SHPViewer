@@ -97,63 +97,74 @@ bool VWorldMapManager::InitShader()
 
     return m_viewProjectionLocation != -1 && m_textureLocation != -1;
 }
+
 // 타일을 크게 보이는 것만 4장으로 나누며 내려간다 (가까운 곳은 자세히, 먼 곳은 넓은 타일)
 void VWorldMapManager::BuildVisibleTiles(CameraManager& camera)
 {
-    const int32_t kRootZoom = 6, kMaxZoom = 19;
-    const size_t  kMaxVisibleTiles = 300;     // 한 화면에 쓰는 타일 최대 개수
-    const double  kSplitRatio = 1.6;          // 타일까지 거리가 타일 한 변의 몇 배보다 가까우면 나눌지
+    const int32_t kRootZoom        = 6;   // 나누기 시작하는 줌
+    const int32_t kMaxZoom         = 19;  // 가장 자세한 줌
+    const size_t  kMaxVisibleTiles = 300; // 한 화면에 쓰는 타일 최대 개수
+    const double  kSplitRatio      = 1.6; // 타일까지 거리가 타일 한 변의 몇 배보다 가까우면 나눌지
 
+    // 카메라 아래 타일과 둘레 8장에서 시작
     double longitude, latitude;
     WorldToLonLat(glm::dvec2(camera.transform.position), longitude, latitude);
     TileKey center = LonLatToTile(longitude, latitude, kRootZoom);
 
-    std::vector<TileKey> level, next;
+    std::vector<TileKey> currentTiles; // 지금 줌에서 살펴볼 타일
+    std::vector<TileKey> nextTiles;    // 나눠서 다음 줌에서 볼 타일
     for (int32_t y = -1; y <= 1; y++)
         for (int32_t x = -1; x <= 1; x++)
-            level.push_back({ kRootZoom, center.x + x, center.y + y });
+            currentTiles.push_back({ kRootZoom, center.x + x, center.y + y });
 
     m_visibleTiles.clear();
     const int32_t maxIndex = (1 << kRootZoom) - 1;
 
     // 줌 단계별로 넓혀 가므로 개수 제한에 걸려도 먼 곳부터 빠지지 않고 덜 자세해질 뿐이다
-    while (!level.empty()) {
-        next.clear();
-        for (const TileKey& key : level) {
+    while (!currentTiles.empty()) {
+        nextTiles.clear();
+        for (const TileKey& key : currentTiles) {
             if (key.zoom == kRootZoom && (key.x < 0 || key.y < 0 || key.x > maxIndex || key.y > maxIndex)) continue;
 
+            // 타일을 둘러싼 상자가 화면 밖이면 제외
             double longitudeMin, latitudeMin, longitudeMax, latitudeMax;
             TileBounds(key.zoom, key.x, key.y, longitudeMin, latitudeMin, longitudeMax, latitudeMax);
             BoundingBox box;
-            glm::dvec2 corners[4] = { LonLatToWorld(longitudeMin, latitudeMin), LonLatToWorld(longitudeMax, latitudeMin), LonLatToWorld(longitudeMax, latitudeMax), LonLatToWorld(longitudeMin, latitudeMax) };
+            glm::dvec2 corners[4] = { LonLatToWorld(longitudeMin, latitudeMin), LonLatToWorld(longitudeMax, latitudeMin),
+                                      LonLatToWorld(longitudeMax, latitudeMax), LonLatToWorld(longitudeMin, latitudeMax) };
             box.minX = box.maxX = corners[0].x;
             box.minY = box.maxY = corners[0].y;
             for (const glm::dvec2& corner : corners) {
-                box.minX = std::min(box.minX, corner.x); box.maxX = std::max(box.maxX, corner.x);
-                box.minY = std::min(box.minY, corner.y); box.maxY = std::max(box.maxY, corner.y);
+                box.minX = std::min(box.minX, corner.x);
+                box.maxX = std::max(box.maxX, corner.x);
+                box.minY = std::min(box.minY, corner.y);
+                box.maxY = std::max(box.maxY, corner.y);
             }
             box.height = 0.0;
             if (camera.GetFrustumState(box) == FrustumState::OUTSIDE) continue;
 
+            // 카메라에서 가까운 타일은 4장으로 나눔
             const glm::dvec3& eye = camera.transform.position;
             double distanceX = std::max({ box.minX - eye.x, 0.0, eye.x - box.maxX });
             double distanceY = std::max({ box.minY - eye.y, 0.0, eye.y - box.maxY });
             double distance  = std::sqrt(distanceX * distanceX + distanceY * distanceY + eye.z * eye.z);
-            bool isSplit = key.zoom < kMaxZoom && distance < (box.maxX - box.minX) * kSplitRatio && m_visibleTiles.size() + next.size() + level.size() < kMaxVisibleTiles;
+            bool isSplit = key.zoom < kMaxZoom && distance < (box.maxX - box.minX) * kSplitRatio &&
+                m_visibleTiles.size() + nextTiles.size() + currentTiles.size() < kMaxVisibleTiles;
             if (!isSplit) { m_visibleTiles.push_back(key); continue; }
-            for (int32_t child = 0; child < 4; child++) next.push_back({ key.zoom + 1, key.x * 2 + (child & 1), key.y * 2 + (child >> 1) });
+            for (int32_t child = 0; child < 4; child++) nextTiles.push_back({ key.zoom + 1, key.x * 2 + (child & 1), key.y * 2 + (child >> 1) });
         }
-        std::swap(level, next);
+        std::swap(currentTiles, nextTiles);
     }
 
     // 아직 못 받은 타일 자리에는 이미 받은 상위 타일을 대신 그린다 (넓은 타일부터 그려 자세한 타일이 위에 오도록 정렬)
     std::unordered_set<TileKey, TileKeyHash> drawTiles;
     for (const TileKey& key : m_visibleTiles)
-        for (TileKey draw = key; draw.zoom >= kRootZoom; draw = { draw.zoom - 1, draw.x >> 1, draw.y >> 1 })
-            if (m_tiles.find(draw) != m_tiles.end()) { drawTiles.insert(draw); break; }
+        for (TileKey drawKey = key; drawKey.zoom >= kRootZoom; drawKey = { drawKey.zoom - 1, drawKey.x >> 1, drawKey.y >> 1 })
+            if (m_tiles.find(drawKey) != m_tiles.end()) { drawTiles.insert(drawKey); break; }
     m_drawTiles.assign(drawTiles.begin(), drawTiles.end());
-    std::sort(m_drawTiles.begin(), m_drawTiles.end(), [](const TileKey& a, const TileKey& b) { return a.zoom < b.zoom; });
+    std::sort(m_drawTiles.begin(), m_drawTiles.end(), [](const TileKey& left, const TileKey& right) { return left.zoom < right.zoom; });
 
+    // 필요한 타일 내려받기 요청
     {
         std::lock_guard<std::mutex> lock(m_downloadMutex);
         m_requiredTiles.clear();
@@ -171,10 +182,11 @@ void VWorldMapManager::RemoveOldTiles()
     for (const TileKey& key : m_drawTiles) m_tiles[key].lastUsed = m_updateCount;
     if (m_tiles.size() <= kMaxCachedTiles) return;
 
-    std::vector<std::pair<uint64_t, TileKey>> order;
-    for (const auto& [key, tile] : m_tiles) if (tile.lastUsed != m_updateCount) order.push_back({ tile.lastUsed, key });
-    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (const auto& [lastUsed, key] : order) {
+    std::vector<std::pair<uint64_t, TileKey>> removableTiles; // 이번에 그리지 않는 타일 (마지막으로 쓴 시점, 키)
+    for (const auto& [key, tile] : m_tiles)
+        if (tile.lastUsed != m_updateCount) removableTiles.push_back({ tile.lastUsed, key });
+    std::sort(removableTiles.begin(), removableTiles.end(), [](const auto& left, const auto& right) { return left.first < right.first; });
+    for (const auto& [lastUsed, key] : removableTiles) {
         if (m_tiles.size() <= kMaxCachedTiles) break;
         glDeleteTextures(1, &m_tiles[key].texture);
         m_tiles.erase(key);
@@ -298,6 +310,7 @@ void VWorldMapManager::Render(CameraManager& camera)
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// 내려받는 중이거나 화면에 올리기를 기다리는 타일이 없는지
 bool VWorldMapManager::IsIdle() const
 {
     std::lock_guard<std::mutex> lock(m_downloadMutex);

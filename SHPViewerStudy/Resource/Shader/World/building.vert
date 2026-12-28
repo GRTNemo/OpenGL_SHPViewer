@@ -19,13 +19,17 @@ flat out vec2 v_building; // 건물마다 다른 값, 용도
 flat out vec4 v_style;
 #endif
 
+// 건물 정점을 타일 곡면 위에 세움
 void main()
 {
 	vec4 style = vec4(0.0);
 	if (u_hasStyles != 0) {
 		int index = int(inputAlong.y);
 		style = texelFetch(u_styles, ivec2(index % 256, index / 256), 0);
-		if (abs(style.a * 255.0 - 1.0) < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // 숨긴 건물: 정점을 모두 화면 밖 한 점으로
+		if (abs(style.a * 255.0 - 1.0) < 0.5) { // 숨긴 건물: 정점을 모두 화면 밖 한 점으로
+			gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+			return;
+		}
 	}
 	vec3 up;
 	vec3 position = placeOnTile(vec2(0.5 + inputPosition.x * u_range, 0.5 - inputPosition.y * u_range), up);

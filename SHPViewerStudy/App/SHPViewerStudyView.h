@@ -45,8 +45,8 @@ private:
 	InspectRunner    m_inspect;      // 검사 모드 (명령줄 /inspect)
 	WorldMode        m_world;        // 3D 지도
 	MeasureTool      m_measure{ m_world.GetScene() }; // 거리 재기, 일조 시간
-	ContentHost      m_content{ m_world }; // 지도 위에서 돌아가는 콘텐츠
-	bool             m_isWorldMode = false; // true: 3D 지도, false: SHP 편집 화면
+	ContentHost      m_content{ m_world };            // 지도 위에서 돌아가는 콘텐츠
+	bool             m_isWorldMode = false;           // true: 3D 지도, false: SHP 편집 화면
 
 	// 업데이트 주기 조절
 	std::chrono::steady_clock::time_point m_lastTime; // 측정 시간
@@ -95,9 +95,9 @@ protected:
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 누르기
 	afx_msg void OnKeyUp  (UINT nChar, UINT nRepCnt, UINT nFlags); // 키보드 키 떼기
 
-	virtual BOOL PreTranslateMessage(MSG* message);
-	afx_msg void OnKillFocus(CWnd* pNewWnd);      // 다른 창으로 이동
-	afx_msg void OnCaptureChanged(CWnd* pWnd);    // 마우스를 놓침
+	virtual BOOL PreTranslateMessage(MSG* message); // 다른 컨트롤에 초점이 있을 때의 Esc, Alt와 함께 뗀 키 처리
+	afx_msg void OnKillFocus(CWnd* pNewWnd);        // 다른 창으로 이동
+	afx_msg void OnCaptureChanged(CWnd* pWnd);      // 마우스를 놓침
 	afx_msg void OnDropFiles(HDROP hDropInfo); // 파일 끌어다 놓기
 	afx_msg void OnFileOpenFolder();           // 폴더 열기
 	afx_msg void OnFileOpenShp();	           // 파일 열기
@@ -122,22 +122,22 @@ public:
 	bool FinishEdit(bool canCancel);               // 진행 중인 편집 저장/버리기
 	bool ConfirmDeleteObject();                    // 객체 삭제 확인
 
-	void SetWorldMode(bool isWorld);  // 3D 지도 / 편집 화면 전환
-	void OnWorldControl(int32_t id, int32_t value); // 3D 지도 탭의 버튼·슬라이더
-	void UpdateWorldInfo(float fps);  // 3D 지도 탭 안내문
-	void RenderWorld();
-	bool DrawNextFrame();             // 콘텐츠 실행 중 다음 화면 그리기, 그렸으면 true
-	void UpdateFrame();               // 한 프레임의 입력·콘텐츠·안내문 갱신
-	bool m_isIdleDrawing = false;     // DrawNextFrame이 그리는 중이라 타이머는 쉼
-	void UpdateWorldPage();
-	void StartRebuild();              // 화면 가운데 부근의 건물 타일을 원본 SHP에서 다시 만듦
-	void CheckRebuild();
-	HANDLE m_converter = nullptr;     // 실행 중인 변환 프로그램
-	void StartContent(int32_t index); // 콘텐츠 시작, 음수면 끝내기
-	void ShowPickedInfo(const World::PickResult& pick);
-	void ShowResult(const CString& text); // 오른쪽 패널에 글 표시, 빈 글이면 패널을 닫음
-	void SaveWindow(const std::string& name);
-	void StartInspect(); // 명령줄에 /inspect가 있으면 검사 모드 시작
+	void SetWorldMode(bool isWorld);                    // 3D 지도 / 편집 화면 전환
+	void OnWorldControl(int32_t id, int32_t value);     // 3D 지도 탭의 버튼·슬라이더
+	void UpdateWorldInfo(float fps);                    // 3D 지도 탭 안내문
+	void RenderWorld();                                 // 3D 지도 한 프레임 그리기
+	bool DrawNextFrame();                               // 콘텐츠 실행 중 다음 화면 그리기, 그렸으면 true
+	void UpdateFrame();                                 // 한 프레임의 입력·콘텐츠·안내문 갱신
+	bool m_isIdleDrawing = false;                       // DrawNextFrame이 그리는 중이라 타이머는 쉼
+	void UpdateWorldPage();                             // 지도 설정을 3D 지도 탭에 반영
+	void StartRebuild();                                // 화면 가운데 부근의 건물 타일을 원본 SHP에서 다시 만듦
+	void CheckRebuild();                                // 변환 프로그램이 끝났으면 결과를 지도에 반영
+	HANDLE m_converter = nullptr;                       // 실행 중인 변환 프로그램
+	void StartContent(int32_t index);                   // 콘텐츠 시작, 음수면 끝내기
+	void ShowPickedInfo(const World::PickResult& pick); // 클릭한 곳의 건물 정보 표시
+	void ShowResult(const CString& text);               // 오른쪽 패널에 글 표시, 빈 글이면 패널을 닫음
+	void SaveWindow(const std::string& name);           // 검사 모드: 창 전체를 그림으로 저장
+	void StartInspect();                                // 명령줄에 /inspect가 있으면 검사 모드 시작
 
 	// 테스트용
 	void TestTimeAboutAltitude(double altitude);   // 카메라 자동 이동 (동일 환경에서 디버그 데이터 수집)

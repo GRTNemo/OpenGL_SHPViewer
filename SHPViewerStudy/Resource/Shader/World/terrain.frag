@@ -15,18 +15,22 @@ out vec4 fragColor;
 // 물결의 기울기 (동쪽, 북쪽). 화면의 한 점보다 잘게 보이는 물결은 어른거리지 않게 없앰
 vec2 waveSlope()
 {
-	const vec3 waves[7] = vec3[7](vec3(17.0, 9.0, 0.020), vec3(-13.0, 29.0, 0.020), vec3(41.0, 23.0, 0.018), vec3(-37.0, 58.0, 0.016), vec3(83.0, -31.0, 0.016), vec3(61.0, 107.0, 0.014), vec3(-149.0, 71.0, 0.012)); // 줌 15 타일 하나에 들어가는 물결 수(동, 남)와 기울기
-	float pixel = max(length(dFdx(v_waveUv)), length(dFdy(v_waveUv)));
+	// 줌 15 타일 하나에 들어가는 물결 수(동, 남)와 기울기
+	const vec3 waves[7] = vec3[7](vec3(17.0, 9.0, 0.020), vec3(-13.0, 29.0, 0.020), vec3(41.0, 23.0, 0.018), vec3(-37.0, 58.0, 0.016),
+		vec3(83.0, -31.0, 0.016), vec3(61.0, 107.0, 0.014), vec3(-149.0, 71.0, 0.012));
+	float pixel = max(length(dFdx(v_waveUv)), length(dFdy(v_waveUv))); // 화면 한 점의 크기 (줌 15 타일 단위)
 	if (pixel <= 0.0) return vec2(0.0); // 넓은 타일과 극지방은 물결을 그리지 않음
 	vec2 slope = vec2(0.0);
 	vec2 bend = 0.004 * sin(6.2831853 * (v_waveUv.yx * vec2(5.0, 7.0))); // 줄무늬처럼 곧지 않게
 	for (int i = 0; i < 7; i++) {
-		float size = length(waves[i].xy);
-		slope += waves[i].xy / size * waves[i].z * cos(6.2831853 * dot(waves[i].xy, v_waveUv + bend) + float(i) * 1.7) * (1.0 - smoothstep(0.12, 0.4, pixel * size));
+		float waveCount = length(waves[i].xy);
+		slope += waves[i].xy / waveCount * waves[i].z * cos(6.2831853 * dot(waves[i].xy, v_waveUv + bend) + float(i) * 1.7)
+		       * (1.0 - smoothstep(0.12, 0.4, pixel * waveCount));
 	}
 	return vec2(slope.x, -slope.y);
 }
 
+// 땅에 지도 그림을 입히고 빛을 계산. 높이가 0m쯤인 곳은 바다로 그림
 void main()
 {
 	vec3 up = normalize(v_up);

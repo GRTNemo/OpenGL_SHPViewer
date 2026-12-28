@@ -40,9 +40,9 @@ BEGIN_MESSAGE_MAP(CSHPViewerStudyView, CView)
 	ON_WM_KEYDOWN()		// OnKeyDown
 	ON_WM_KEYUP()		// OnKeyUp
 	ON_WM_KILLFOCUS()	// OnKillFocus
-	ON_WM_CAPTURECHANGED() // OnCaptureChanged
+	ON_WM_CAPTURECHANGED()	// OnCaptureChanged
 	ON_WM_DROPFILES()	// OnDropFiles
-	ON_COMMAND(ID_FILE_OPEN,        &CSHPViewerStudyView::OnFileOpenShp) // Ctrl+O
+	ON_COMMAND(ID_FILE_OPEN,        &CSHPViewerStudyView::OnFileOpenShp)   // Ctrl+O
 	ON_COMMAND(ID_FILE_SAVE,        &CSHPViewerStudyView::OnFileSaveLayer) // Ctrl+S
 	ON_COMMAND(ID_FILE_OPEN_FOLDER, &CSHPViewerStudyView::OnFileOpenFolder)
 END_MESSAGE_MAP()
@@ -69,7 +69,10 @@ void CSHPViewerStudyView::OnDraw(CDC* pDc)
 	ASSERT_VALID(pDoc);
 	if (!pDoc) return;
 
-	if (m_isWorldMode) { if (m_world.GetScene().NeedRedraw()) RenderWorld(); return; }
+	if (m_isWorldMode) {
+		if (m_world.GetScene().NeedRedraw()) RenderWorld();
+		return;
+	}
 	m_layerManager.Render(m_camera, m_uiSize, m_hitPoint);
 }
 
@@ -94,7 +97,7 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	std::filesystem::path busanContourPath  = std::filesystem::current_path() / "Resource" / "ShpFile" / "BusanContour"  / "N3L_F0010000_26.shp";
 	m_shpLoader.Parse(busanContourPath, m_layerManager);
 	PerfStats::Get().AddLoadTime("contour SHP", startTime);
-	}
+	} // if (!hasTiles)
 
 	// UI 패널 생성
 	CRect rect;
@@ -107,22 +110,29 @@ int CSHPViewerStudyView::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	// 카메라 초기화, UI 패널 부분 남기기
 	BoundingBox startBox;
 	if (!m_layerManager.m_layers.empty()) startBox = m_layerManager.m_layers.back()->m_boundingBox;
-	else { startBox.minX = 370000.0; startBox.minY = 270000.0; startBox.maxX = 410000.0; startBox.maxY = 310000.0; } // 읽은 SHP가 없으면 부산 둘레
+	else { // 읽은 SHP가 없으면 부산 둘레
+		startBox.minX = 370000.0;
+		startBox.minY = 270000.0;
+		startBox.maxX = 410000.0;
+		startBox.maxY = 310000.0;
+	}
 	m_camera.Init(startBox, rect.Width() - m_panelLeft.GetWidth(), rect.Height());
 	m_hitPoint = glm::dvec3(startBox.GetCenter(), 0.0); // 첫 피킹 전 기준 위치
 
 	// 렌더 초기화
 	startTime = std::chrono::steady_clock::now();
 	if (!m_layerManager.InitRenderer(m_hWnd, &m_uiState))                 return -1;
-	if (!m_layerManager.InitMap(AppConfig::GetVWorldKey())) return -1;
+	if (!m_layerManager.InitMap(AppConfig::GetVWorldKey()))               return -1;
 
 	PerfStats::Get().AddLoadTime("mesh + GPU upload", startTime);
 
+	// 3D 지도 초기화
 	if (hasTiles) {
 		startTime = std::chrono::steady_clock::now();
 		if (m_world.Initialize(tileFile, AppConfig::Get("WorldFile", L"TileData\\world.tiles"), AppConfig::GetVWorldKey(), AppConfig::Get("ShpFolder"))) {
+			// 클릭은 콘텐츠, 재는 도구 차례로 쓰고 둘 다 쓰지 않으면 건물 정보 표시
 			m_world.m_onClick = [this](const World::PickResult& pick) { if (!m_content.OnClick(pick) && !m_measure.OnClick(pick)) ShowPickedInfo(pick); };
-			m_panelLeft.SelectTab(3);
+			m_panelLeft.SelectTab(3); // 3D 지도 탭
 			SetWorldMode(true);
 		}
 		else if (InspectRunner::HasFlag(GetCommandLineW())) _exit(3); // 검사 중에는 창을 띄워 멈추지 않고 끝냄
@@ -150,7 +160,8 @@ void CSHPViewerStudyView::UpdateViewport(int32_t clientWidth, int32_t clientHeig
 	// 가운데 렌더링 영역 사이즈, 카메라 종횡비 재지정
 	m_camera.UpdateAspect(m_uiSize.clientWidth - m_uiSize.panelWidth, m_uiSize.clientHeight);
 	m_layerManager.Resize(m_uiSize.clientWidth, m_uiSize.clientHeight, m_uiSize.panelWidth);
-	if (m_world.IsReady()) m_world.SetViewport(m_uiSize.panelWidth, m_uiSize.clientWidth - m_uiSize.panelWidth - m_panelRight.GetWidth(), m_uiSize.clientHeight);
+	if (m_world.IsReady())
+		m_world.SetViewport(m_uiSize.panelWidth, m_uiSize.clientWidth - m_uiSize.panelWidth - m_panelRight.GetWidth(), m_uiSize.clientHeight);
 }
 
 // UI의 버튼들 상호작용 연결
@@ -182,21 +193,33 @@ void CSHPViewerStudyView::LinkCallbacksToUI()
 	callback.pickingCallbacks.onCreateRectangle  = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(2, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onCreateTriangle   = [this](bool value) { if (!FinishEdit(true)) return; m_uiState.isCreateObjectMode = true; m_layerManager.m_editObject.CreateObject(3, m_layerManager.m_layers, m_layerManager.m_hitLayerId, PickingObj(m_mouseClientPos)); m_layerManager.ReDraw(); SetFocus(); };
 	callback.pickingCallbacks.onDeleteObject     = [this](bool value) { if (!ConfirmDeleteObject()) return; m_layerManager.m_editObject.DeleteObject(m_layerManager.m_layers); m_layerManager.ReDraw(); SetFocus(); };
-	callback.worldCallbacks.onChange = [this](int32_t id, int32_t value) { OnWorldControl(id, value); if (id != CWorldPage::Hour && id != CWorldPage::Date) SetFocus(); };
+
+	callback.worldCallbacks.onChange = [this](int32_t id, int32_t value) {
+		OnWorldControl(id, value);
+		if (id != CWorldPage::Hour && id != CWorldPage::Date) SetFocus(); // 슬라이더는 이어서 움직일 수 있게 초점을 둠
+	};
 	callback.contentCallbacks.onStart  = [this](int32_t index) { StartContent(index); SetFocus(); };
 	callback.contentCallbacks.onStop   = [this] { StartContent(-1); SetFocus(); };
 	callback.contentCallbacks.onButton = [this](int32_t index) { m_content.OnButton(index); SetFocus(); };
+
+	// 콘텐츠와 재는 도구가 보내는 글, 단추
 	m_content.m_onMessage = [this](const std::wstring& text) {
 		m_panelLeft.m_pageContent.SetMessage(text);
 		if (m_inspect.IsActive()) World::Log("content: " + std::string(CW2A(text.c_str(), CP_UTF8)));
 	};
 	m_measure.m_onResult = [this](const CString& text) { ShowResult(text); };
-	m_content.m_onStop = [this] { m_panelLeft.m_pageContent.SetRunning(false); if (m_world.IsReady()) UpdateWorldPage(); };
+	m_content.m_onStop = [this] {
+		m_panelLeft.m_pageContent.SetRunning(false);
+		if (m_world.IsReady()) UpdateWorldPage();
+	};
 	m_content.m_onButtons = [this](const std::vector<std::wstring>& names) { m_panelLeft.m_pageContent.SetButtons(names); };
-	std::vector<std::wstring> names;
-	for (const ContentInfo& info : GetContentList()) names.push_back(info.name);
-	m_panelLeft.m_pageContent.SetList(names);
-	callback.onWorldMode             = [this](bool value) { SetWorldMode(value); SetFocus(); };
+
+	// 콘텐츠 목록 채우기
+	std::vector<std::wstring> contentNames;
+	for (const ContentInfo& info : GetContentList()) contentNames.push_back(info.name);
+	m_panelLeft.m_pageContent.SetList(contentNames);
+
+	callback.onWorldMode = [this](bool value) { SetWorldMode(value); SetFocus(); };
 	m_panelLeft.SetCallbacks(callback);
 }
 
@@ -211,7 +234,7 @@ void CSHPViewerStudyView::OnSize(UINT nType, int clientWidth, int clientHeight)
 void CSHPViewerStudyView::OnDestroy()
 {
 	if (m_converter) CloseHandle(m_converter); // 변환은 끝까지 진행됨
-	m_content.m_onStop = nullptr; // 창이 없어지는 중이라 화면을 고칠 필요가 없음
+	m_content.m_onStop   = nullptr; // 창이 없어지는 중이라 화면을 고칠 필요가 없음
 	m_measure.m_onResult = nullptr;
 	KillTimer(1); // SetTimer로 생성한 타이머(현재 OnTimer 반복 실행 중) 제거
 	m_content.Stop();
@@ -233,8 +256,11 @@ void CSHPViewerStudyView::OnTimer(UINT_PTR nIDEvent)
 	bool isIdleDrawing = m_isIdleDrawing && std::chrono::steady_clock::now() - m_lastTime < std::chrono::milliseconds(50);
 	if (!isIdleDrawing) {
 		m_isIdleDrawing = false;
-		GUITHREADINFO state{ sizeof(state) }; // 메뉴가 열려 있으면 키를 뗀 것이 이 창에 오지 않음
-		if (GetGUIThreadInfo(GetCurrentThreadId(), &state) && (state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) { m_keyState = KeyState(); m_content.ReleaseKeys(); }
+		GUITHREADINFO guiInfo{ sizeof(guiInfo) }; // 메뉴가 열려 있으면 키를 뗀 것이 이 창에 오지 않음
+		if (GetGUIThreadInfo(GetCurrentThreadId(), &guiInfo) && (guiInfo.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) {
+			m_keyState = KeyState();
+			m_content.ReleaseKeys();
+		}
 		UpdateFrame();
 		Invalidate(FALSE); // 배경을 흰색으로 지우지 않고 다시 그리기 WM_PAINT -> OnDraw
 	}
@@ -254,6 +280,7 @@ bool CSHPViewerStudyView::DrawNextFrame()
 	return true;
 }
 
+// 한 프레임의 입력·콘텐츠·안내문 갱신
 void CSHPViewerStudyView::UpdateFrame()
 {
 	// deltaTime, fps 계산
@@ -288,13 +315,17 @@ void CSHPViewerStudyView::UpdateFrame()
 		// 제목 표시줄에 그리기 비용 표시
 		const PerfStats& stats = PerfStats::Get();
 		CString title;
-		title.Format(_T("SHP Viewer  |  CPU %.1f ms  GPU %.1f ms  |  드로우 콜 %d  삼각형 %.2f백만  |  타일 메모리 %.0f MB"), stats.m_cpuMs, stats.m_gpuMs, stats.m_lastDrawCalls, stats.m_lastTriangles / 1.0e6, stats.m_tileMemoryBytes / 1048576.0);
+		title.Format(_T("SHP Viewer  |  CPU %.1f ms  GPU %.1f ms  |  드로우 콜 %d  삼각형 %.2f백만  |  타일 메모리 %.0f MB"),
+			stats.m_cpuMs, stats.m_gpuMs, stats.m_lastDrawCalls, stats.m_lastTriangles / 1.0e6, stats.m_tileMemoryBytes / 1048576.0);
 		if (CWnd* frame = GetParentFrame()) frame->SetWindowText(title);
 		if (m_isWorldMode) UpdateWorldInfo(fps);
 	}
 
 	m_inspect.Tick();
-	if (m_isWorldMode) { m_world.UpdateKeys(m_keyState, deltaTime.count()); m_content.Update(deltaTime.count()); }
+	if (m_isWorldMode) {
+		m_world.UpdateKeys(m_keyState, deltaTime.count());
+		m_content.Update(deltaTime.count());
+	}
 	else InputKey(deltaTime.count()); // 키보드 입력
 }
 
@@ -305,7 +336,12 @@ void CSHPViewerStudyView::UpdateFrame()
 void CSHPViewerStudyView::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	if (IsInUIPanel(point))  return; // UI 패널 위에서는 카메라가 반응하지 않도록 차단
-	if (m_isWorldMode) { m_world.OnButtonDown(true, point); SetCapture(); SetFocus(); return; }
+	if (m_isWorldMode) {
+		m_world.OnButtonDown(true, point);
+		SetCapture();
+		SetFocus();
+		return;
+	}
 	//if (m_uiState.isPickingMode)     { PickingObj(point); m_panelLeft.UpdatePickingInfo(m_hitPoint); } // 피킹 모드
 	if (m_uiState.isEditObjectMode && !m_uiState.isCreateObjectMode && !SelectEditObject(point)) return; // 객체 편집 모드
 	if (m_uiState.isCameraThirdMode) { // 3인칭 카메라 조작 모드
@@ -330,7 +366,11 @@ void CSHPViewerStudyView::OnLButtonDown(UINT nFlags, CPoint point)
 // 마우스 좌클릭 떼기
 void CSHPViewerStudyView::OnLButtonUp(UINT nFlags, CPoint point)
 {
-	if (m_isWorldMode) { m_world.OnButtonUp(true, point); if (!m_world.IsDragging()) ReleaseCapture(); return; }
+	if (m_isWorldMode) {
+		m_world.OnButtonUp(true, point);
+		if (!m_world.IsDragging()) ReleaseCapture();
+		return;
+	}
 	m_isLButtonDragging = false;
 	ReleaseCapture(); // SetCapture() 끊기
 	CView::OnLButtonUp(nFlags, point);
@@ -340,7 +380,12 @@ void CSHPViewerStudyView::OnLButtonUp(UINT nFlags, CPoint point)
 void CSHPViewerStudyView::OnRButtonDown(UINT nFlags, CPoint point)
 {
 	if (IsInUIPanel(point))  return;
-	if (m_isWorldMode) { m_world.OnButtonDown(false, point); SetCapture(); SetFocus(); return; }
+	if (m_isWorldMode) {
+		m_world.OnButtonDown(false, point);
+		SetCapture();
+		SetFocus();
+		return;
+	}
 	if (m_uiState.isCameraThirdMode) {
 		glm::dvec3 hit = ClientToWorldPos(point);
 		if (std::isfinite(hit.x) && std::isfinite(hit.y)) m_hitPoint = hit;
@@ -355,7 +400,11 @@ void CSHPViewerStudyView::OnRButtonDown(UINT nFlags, CPoint point)
 // 마우스 우클릭 떼기
 void CSHPViewerStudyView::OnRButtonUp(UINT nFlags, CPoint point)
 {
-	if (m_isWorldMode) { m_world.OnButtonUp(false, point); if (!m_world.IsDragging()) ReleaseCapture(); return; }
+	if (m_isWorldMode) {
+		m_world.OnButtonUp(false, point);
+		if (!m_world.IsDragging()) ReleaseCapture();
+		return;
+	}
 	m_isRButtonDragging = false;
 	ReleaseCapture(); // SetCapture() 끊기
 	CView::OnRButtonUp(nFlags, point);
@@ -493,7 +542,8 @@ bool CSHPViewerStudyView::FinishEdit(bool canCancel)
 {
 	EditObject& editObject = m_layerManager.m_editObject;
 	if (editObject.HasUnsavedEdit()) {
-		int result = AfxMessageBox(_T("편집 중인 객체에 저장하지 않은 변경사항이 있습니다.\n저장하시겠습니까?"), (canCancel ? MB_YESNOCANCEL : MB_YESNO) | MB_ICONWARNING);
+		int result = AfxMessageBox(_T("편집 중인 객체에 저장하지 않은 변경사항이 있습니다.\n저장하시겠습니까?"),
+			(canCancel ? MB_YESNOCANCEL : MB_YESNO) | MB_ICONWARNING);
 		if (result == IDCANCEL) return false;
 		if (result == IDYES) { editObject.SaveEditObject(m_layerManager.m_layers); return true; }
 	}
@@ -514,7 +564,12 @@ bool CSHPViewerStudyView::ConfirmDeleteObject()
 // 슬라이더나 목록에 초점이 있어도 Esc로 재기를 끝낼 수 있게 함
 BOOL CSHPViewerStudyView::PreTranslateMessage(MSG* message)
 {
-	if (message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE && message->hwnd != m_hWnd && m_isWorldMode && m_measure.GetCurrent() != MeasureTool::Kind::None) { SetFocus(); OnKeyDown(VK_ESCAPE, 1, 0); return TRUE; }
+	if (message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE && message->hwnd != m_hWnd &&
+		m_isWorldMode && m_measure.GetCurrent() != MeasureTool::Kind::None) {
+		SetFocus();
+		OnKeyDown(VK_ESCAPE, 1, 0);
+		return TRUE;
+	}
 	if (message->message == WM_SYSKEYUP && message->hwnd == m_hWnd) OnKeyUp(static_cast<UINT>(message->wParam), 1, 0); // Alt를 누른 채 뗀 키
 	return CView::PreTranslateMessage(message);
 }
@@ -526,7 +581,10 @@ void CSHPViewerStudyView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 	switch (nChar)
 	{
 	case VK_ESCAPE: // 재기를 끝냄, 객체 생성 취소
-		if (m_isWorldMode && m_measure.GetCurrent() != MeasureTool::Kind::None) { m_measure.Start(MeasureTool::Kind::None); UpdateWorldPage(); }
+		if (m_isWorldMode && m_measure.GetCurrent() != MeasureTool::Kind::None) {
+			m_measure.Start(MeasureTool::Kind::None);
+			UpdateWorldPage();
+		}
 		if (m_uiState.isCreateObjectMode) {
 			m_uiState.isCreateObjectMode = false;
 			m_layerManager.m_editObject.CancelCreateObject();
@@ -735,21 +793,35 @@ void CSHPViewerStudyView::OnKillFocus(CWnd* pNewWnd)
 // 끌던 중에 마우스를 놓치면 끌기를 끝냄
 void CSHPViewerStudyView::OnCaptureChanged(CWnd* pWnd)
 {
-	if (pWnd != this) { m_isLButtonDragging = m_isRButtonDragging = false; m_world.OnCancel(); }
+	if (pWnd != this) {
+		m_isLButtonDragging = m_isRButtonDragging = false;
+		m_world.OnCancel();
+	}
 	CView::OnCaptureChanged(pWnd);
 }
 
 // 3D 지도와 SHP 편집 화면 전환
 void CSHPViewerStudyView::SetWorldMode(bool isWorld)
 {
-	if (isWorld && !m_world.IsReady()) { AfxMessageBox(_T("변환된 타일 파일이 없습니다. TileConverter로 만들거나 Resource\\config.ini의 TileFile을 확인하세요.")); m_panelLeft.SelectTab(0); return; }
+	if (isWorld && !m_world.IsReady()) {
+		AfxMessageBox(_T("변환된 타일 파일이 없습니다. TileConverter로 만들거나 Resource\\config.ini의 TileFile을 확인하세요."));
+		m_panelLeft.SelectTab(0);
+		return;
+	}
 	if (isWorld == m_isWorldMode) return; // 편집 탭끼리 옮길 때는 그대로
 	m_isWorldMode = isWorld;
-	m_keyState = KeyState();
+	m_keyState    = KeyState(); // 눌린 채로 남는 키가 없게 함
 	m_panelRight.Show(false);
 	UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight);
-	if (CFrameWnd* frame = GetParentFrame()) frame->SetMessageText(!isWorld && m_layerManager.m_layers.empty() ? _T("편집할 SHP 파일을 열어 주세요 (Ctrl+O)") : _T("준비"));
-	if (!isWorld) { m_measure.Start(MeasureTool::Kind::None); StartContent(-1); m_layerManager.ReDraw(); return; }
+	if (CFrameWnd* frame = GetParentFrame())
+		frame->SetMessageText(!isWorld && m_layerManager.m_layers.empty() ? _T("편집할 SHP 파일을 열어 주세요 (Ctrl+O)") : _T("준비"));
+
+	if (!isWorld) { // 편집 화면에서는 재는 도구와 콘텐츠를 끝냄
+		m_measure.Start(MeasureTool::Kind::None);
+		StartContent(-1);
+		m_layerManager.ReDraw();
+		return;
+	}
 	UpdateWorldPage();
 	m_world.GetScene().ReDraw();
 }
@@ -766,21 +838,27 @@ void CSHPViewerStudyView::UpdateWorldPage()
 	page.SetValue(CWorldPage::Globe,        settings.isGlobe);
 	page.SetValue(CWorldPage::Hour,         static_cast<int32_t>(std::lround(settings.hour * 6.0)));
 	page.SetValue(CWorldPage::Date,         settings.dayOfYear);
+
+	// 건물 색칠과 범례. 높이로 칠할 때 마지막 등급은 빗금으로 표시
 	const World::BuildingStyles& styles = m_world.GetScene().GetStyles();
-	page.SetValue(CWorldPage::Field,        static_cast<int32_t>(styles.GetField()));
+	page.SetValue(CWorldPage::Field, static_cast<int32_t>(styles.GetField()));
 	std::vector<CLegend::Row> rows;
-	for (const World::BuildingStyles::Class& item : styles.GetClasses()) rows.push_back({ item.name, RGB(item.color.r, item.color.g, item.color.b), item.isShown, styles.GetField() == World::BuildingField::Height && &item == &styles.GetClasses().back() });
+	for (const World::BuildingStyles::Class& styleClass : styles.GetClasses())
+		rows.push_back({ styleClass.name, RGB(styleClass.color.r, styleClass.color.g, styleClass.color.b), styleClass.isShown,
+			styles.GetField() == World::BuildingField::Height && &styleClass == &styles.GetClasses().back() });
 	page.SetLegend(std::move(rows));
+
 	page.SetValue(CWorldPage::Measure,  m_measure.GetCurrent() == MeasureTool::Kind::Distance);
 	page.SetValue(CWorldPage::Sunlight, m_measure.GetCurrent() == MeasureTool::Kind::Sunlight);
 }
 
+// "3D 지도" 탭에서 누른 단추와 움직인 슬라이더를 지도에 적용
 void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 {
 	if (!m_world.IsReady()) return;
 	World::WorldSettings& settings = m_world.GetScene().GetSettings();
 	switch (id) {
-	case CWorldPage::Satellite:    settings.mapStyle = value ? World::MapStyle::Satellite : World::MapStyle::Base; break;
+	case CWorldPage::Satellite:    settings.mapStyle       = value ? World::MapStyle::Satellite : World::MapStyle::Base; break;
 	case CWorldPage::ShowMap:      settings.isShowMap      = value != 0; break;
 	case CWorldPage::ShowBuilding: settings.isShowBuilding = value != 0; break;
 	case CWorldPage::ShowShadow:   settings.isShowShadow   = value != 0; break;
@@ -790,23 +868,33 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 	case CWorldPage::Rebuild:      StartRebuild(); return;
 	case CWorldPage::Field:
 		m_world.GetScene().GetStyles().SetField(static_cast<World::BuildingField>(value));
-		if (m_world.GetScene().GetStyles().NeedFacts() && m_world.GetShpFolder().empty()) AfxMessageBox(_T("이 속성은 원본 SHP 폴더의 DBF에 있습니다. config.ini의 ShpFolder를 확인하세요."));
-		UpdateWorldPage(); break;
-	case CWorldPage::Legend:       m_world.GetScene().GetStyles().ShowClass(value / 2, value % 2 != 0); UpdateWorldPage(); break;
+		if (m_world.GetScene().GetStyles().NeedFacts() && m_world.GetShpFolder().empty())
+			AfxMessageBox(_T("이 속성은 원본 SHP 폴더의 DBF에 있습니다. config.ini의 ShpFolder를 확인하세요."));
+		UpdateWorldPage();
+		break;
+	case CWorldPage::Legend: // value: 등급 번호 * 2 + 보임 여부
+		m_world.GetScene().GetStyles().ShowClass(value / 2, value % 2 != 0);
+		UpdateWorldPage();
+		break;
 	case CWorldPage::HideBuilding: {
 		const World::PickResult picked = m_world.GetScene().GetSelected();
 		if (!picked.isBuilding) { AfxMessageBox(_T("지도에서 숨길 건물을 먼저 누르세요.")); return; }
 		m_world.GetScene().GetStyles().Hide(World::BuildingStyles::GetBuildingId(picked.building));
 		m_world.GetScene().Select({});
 		if (m_measure.GetCurrent() == MeasureTool::Kind::None) ShowPickedInfo({});
-		m_measure.OnBuildingsChanged(); break;
+		m_measure.OnBuildingsChanged();
+		break;
 	}
-	case CWorldPage::ShowHidden:   m_world.GetScene().GetStyles().ShowHidden(); m_measure.OnBuildingsChanged(); break;
+	case CWorldPage::ShowHidden:
+		m_world.GetScene().GetStyles().ShowHidden();
+		m_measure.OnBuildingsChanged();
+		break;
 	case CWorldPage::Measure:
 	case CWorldPage::Sunlight:
 		if (value && m_content.IsRunning()) AfxMessageBox(_T("콘텐츠를 끝낸 뒤에 잴 수 있습니다."));
 		else m_measure.Start(!value ? MeasureTool::Kind::None : id == CWorldPage::Measure ? MeasureTool::Kind::Distance : MeasureTool::Kind::Sunlight);
-		UpdateWorldPage(); break;
+		UpdateWorldPage();
+		break;
 	}
 	m_world.GetScene().ApplySettings();
 }
@@ -815,52 +903,78 @@ void CSHPViewerStudyView::OnWorldControl(int32_t id, int32_t value)
 void CSHPViewerStudyView::StartRebuild()
 {
 	if (m_converter) return;
-	wchar_t module[MAX_PATH]; GetModuleFileNameW(nullptr, module, MAX_PATH);
-	std::filesystem::path program = std::filesystem::path(module).replace_filename(L"TileConverter.exe");
+
+	// 변환 프로그램과 원본 폴더 확인
+	wchar_t exePath[MAX_PATH];
+	GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+	std::filesystem::path converterPath = std::filesystem::path(exePath).replace_filename(L"TileConverter.exe");
 	std::error_code error;
-	if (!std::filesystem::exists(program, error)) { AfxMessageBox(_T("TileConverter.exe가 없습니다. 솔루션 전체를 빌드하세요.")); return; }
+	if (!std::filesystem::exists(converterPath, error)) { AfxMessageBox(_T("TileConverter.exe가 없습니다. 솔루션 전체를 빌드하세요.")); return; }
 	if (m_world.GetShpFolder().empty()) { AfxMessageBox(_T("원본 SHP 폴더를 찾지 못했습니다. config.ini의 ShpFolder를 확인하세요.")); return; }
+
+	// 화면 가운데에서 경도, 위도로 0.01도씩 넓힌 범위를 갱신
 	World::PickResult pick = m_world.GetScene().Pick(0.0, 0.0);
 	const World::WorldCamera& camera = m_world.GetScene().GetCamera();
-	glm::dvec2 place = pick.isHit ? glm::dvec2(pick.lonLat) : glm::dvec2(camera.m_longitude, camera.m_latitude);
-	std::wstring tiles(CA2W(m_world.GetScene().GetTileFile().c_str(), CP_UTF8));
+	glm::dvec2 centerLonLat = pick.isHit ? glm::dvec2(pick.lonLat) : glm::dvec2(camera.m_longitude, camera.m_latitude);
+	std::wstring tilePath(CA2W(m_world.GetScene().GetTileFile().c_str(), CP_UTF8));
 	CString command;
-	command.Format(L"\"%s\" \"%s\" \"%s\" --update --threads 6 --box %.6f %.6f %.6f %.6f", program.c_str(), m_world.GetShpFolder().c_str(), std::filesystem::absolute(tiles, error).c_str(), place.x - 0.01, place.y - 0.01, place.x + 0.01, place.y + 0.01);
-	STARTUPINFOW startup{ sizeof(startup) }; PROCESS_INFORMATION process{};
-	if (!CreateProcessW(nullptr, command.GetBuffer(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) { AfxMessageBox(_T("TileConverter.exe를 실행하지 못했습니다.")); return; }
-	CloseHandle(process.hThread);
-	m_converter = process.hProcess;
+	command.Format(L"\"%s\" \"%s\" \"%s\" --update --threads 6 --box %.6f %.6f %.6f %.6f",
+		converterPath.c_str(), m_world.GetShpFolder().c_str(), std::filesystem::absolute(tilePath, error).c_str(),
+		centerLonLat.x - 0.01, centerLonLat.y - 0.01, centerLonLat.x + 0.01, centerLonLat.y + 0.01);
+
+	// 실행만 하고 끝나는 것은 CheckRebuild에서 확인
+	STARTUPINFOW startupInfo{ sizeof(startupInfo) };
+	PROCESS_INFORMATION processInfo{};
+	if (!CreateProcessW(nullptr, command.GetBuffer(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &processInfo)) {
+		AfxMessageBox(_T("TileConverter.exe를 실행하지 못했습니다."));
+		return;
+	}
+	CloseHandle(processInfo.hThread);
+	m_converter = processInfo.hProcess;
 	m_panelLeft.m_pageWorld.SetRebuilding(true);
 }
 
+// 변환 프로그램이 끝났으면 새 건물 타일을 지도에 반영
 void CSHPViewerStudyView::CheckRebuild()
 {
 	if (!m_converter || WaitForSingleObject(m_converter, 0) != WAIT_OBJECT_0) return;
-	DWORD code = 1; GetExitCodeProcess(m_converter, &code);
-	CloseHandle(m_converter); m_converter = nullptr;
+	DWORD exitCode = 1;
+	GetExitCodeProcess(m_converter, &exitCode);
+	CloseHandle(m_converter);
+	m_converter = nullptr;
 	m_panelLeft.m_pageWorld.SetRebuilding(false);
-	if (code == 0) { m_world.GetScene().ReloadBuildings(); m_measure.OnBuildingsChanged(); }
+	if (exitCode == 0) { m_world.GetScene().ReloadBuildings(); m_measure.OnBuildingsChanged(); }
 	else AfxMessageBox(_T("건물을 갱신하지 못했습니다. 건물을 지운 파일은 전체를 다시 변환해야 합니다. 3D 지도는 바뀌지 않았습니다."));
 }
 
+// 고른 콘텐츠를 시작하거나 끝냄. 시작할 때는 재는 도구와 고른 건물을 정리
 void CSHPViewerStudyView::StartContent(int32_t index)
 {
 	if (index < 0) m_content.Stop();
-	else if (m_world.IsReady()) { m_measure.Start(MeasureTool::Kind::None); m_panelRight.Show(false); m_world.GetScene().Select({}); UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight); m_content.Run(index); }
+	else if (m_world.IsReady()) {
+		m_measure.Start(MeasureTool::Kind::None);
+		m_panelRight.Show(false);
+		m_world.GetScene().Select({});
+		UpdateViewport(m_uiSize.clientWidth, m_uiSize.clientHeight);
+		m_content.Run(index);
+	}
 	if (m_world.IsReady()) UpdateWorldPage(); // 콘텐츠가 바꾼 설정을 표시
 	m_panelLeft.m_pageContent.SetRunning(m_content.IsRunning());
 }
 
+// 3D 지도 한 프레임 그리기
 void CSHPViewerStudyView::RenderWorld()
 {
 	m_layerManager.RenderWorld([this] { m_world.Render(); }, m_uiSize, m_panelRight.GetWidth());
 }
 
+// "3D 지도" 탭의 안내문에 카메라 위치와 자료 출처 표시
 void CSHPViewerStudyView::UpdateWorldInfo(float fps)
 {
 	const World::WorldCamera& camera = m_world.GetScene().GetCamera();
 	CString text;
-	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m, 땅 높이 %.1f m\n왼쪽 끌기 이동, 오른쪽 끌기 회전, 휠 확대\n자료: 국토지리정보원, 국토교통부, 브이월드, NOAA ETOPO 2022, NASA Blue Marble"),
+	text.Format(_T("경도 %.5f  위도 %.5f\n카메라 높이 %.0f m, 땅 높이 %.1f m\n왼쪽 끌기 이동, 오른쪽 끌기 회전, 휠 확대\n")
+		_T("자료: 국토지리정보원, 국토교통부, 브이월드, NOAA ETOPO 2022, NASA Blue Marble"),
 		camera.m_longitude, camera.m_latitude, camera.m_height, m_world.GetScene().GetGroundHeight(camera.m_longitude, camera.m_latitude));
 	m_panelLeft.m_pageWorld.SetInfo(text);
 }
@@ -872,6 +986,7 @@ void CSHPViewerStudyView::ShowPickedInfo(const World::PickResult& pick)
 	ShowResult(pick.isBuilding ? m_world.DescribePick(pick) : CString());
 }
 
+// 오른쪽 패널에 글 표시, 빈 글이면 패널을 닫음
 void CSHPViewerStudyView::ShowResult(const CString& text)
 {
 	if (!text.IsEmpty()) m_panelRight.SetPickingInfo(text);
@@ -884,11 +999,16 @@ void CSHPViewerStudyView::ShowResult(const CString& text)
 void CSHPViewerStudyView::SaveWindow(const std::string& name)
 {
 	CWnd* frame = GetParentFrame();
-	CRect rect; frame->GetWindowRect(rect);
-	CImage image; image.Create(rect.Width(), rect.Height(), 24);
+	CRect rect;
+	frame->GetWindowRect(rect);
+	CImage image;
+	image.Create(rect.Width(), rect.Height(), 24);
 	::PrintWindow(frame->GetSafeHwnd(), image.GetDC(), 2); // 2: 화면 카드가 그린 부분까지
 	image.ReleaseDC();
-	if (image.GetPixel(rect.Width() / 2, 10) == 0) { ::PrintWindow(frame->GetSafeHwnd(), image.GetDC(), 0); image.ReleaseDC(); } // 화면이 잠겨 있으면 패널만
+	if (image.GetPixel(rect.Width() / 2, 10) == 0) { // 화면이 잠겨 있으면 패널만
+		::PrintWindow(frame->GetSafeHwnd(), image.GetDC(), 0);
+		image.ReleaseDC();
+	}
 	image.Save((m_inspect.GetOutFolder() / (name + ".png")).c_str(), Gdiplus::ImageFormatPNG);
 }
 
@@ -899,7 +1019,11 @@ void CSHPViewerStudyView::StartInspect()
 	hooks.setCamera = [this](const InspectRunner::Pose& pose) {
 		if (m_isWorldMode) {
 			World::WorldCamera& camera = m_world.GetScene().GetCamera();
-			camera.m_longitude = pose.longitude; camera.m_latitude = pose.latitude; camera.m_height = pose.height; camera.m_heading = pose.heading; camera.m_tilt = pose.tilt;
+			camera.m_longitude = pose.longitude;
+			camera.m_latitude  = pose.latitude;
+			camera.m_height    = pose.height;
+			camera.m_heading   = pose.heading;
+			camera.m_tilt      = pose.tilt;
 			camera.Update(m_world.GetScene().GetFrame());
 			m_world.GetScene().ReDraw();
 			return;
@@ -907,54 +1031,75 @@ void CSHPViewerStudyView::StartInspect()
 		m_camera.SetPose(glm::dvec3(Geo::GetTm5186().Forward({ pose.longitude, pose.latitude }), pose.height), pose.heading, pose.tilt);
 		m_layerManager.ReDraw();
 	};
-	hooks.isIdle  = [this] { return m_isWorldMode ? m_world.GetScene().IsIdle() : m_layerManager.IsMapIdle(); };
-	hooks.render  = [this] { if (m_isWorldMode) { RenderWorld(); return; } m_layerManager.ReDraw(); m_layerManager.Render(m_camera, m_uiSize, m_hitPoint); };
+	hooks.isIdle = [this] { return m_isWorldMode ? m_world.GetScene().IsIdle() : m_layerManager.IsMapIdle(); };
+	hooks.render = [this] {
+		if (m_isWorldMode) { RenderWorld(); return; }
+		m_layerManager.ReDraw();
+		m_layerManager.Render(m_camera, m_uiSize, m_hitPoint);
+	};
 	hooks.command = [this](const std::string& name, const std::vector<std::string>& values) {
 		if (name != "set" || values.size() < 2) return;
 		bool isOn = values[1] == "1";
+
+		// 3D 지도
 		if (m_isWorldMode) {
 			World::WorldSettings& settings = m_world.GetScene().GetSettings();
-			if (values[0] == "map")       settings.isShowMap = isOn;
+			if (values[0] == "map")       settings.isShowMap      = isOn;
 			if (values[0] == "building")  settings.isShowBuilding = isOn;
-			if (values[0] == "shadow")    settings.isShowShadow = isOn;
-			if (values[0] == "ambient")   settings.isShowAmbient = isOn;
-			if (values[0] == "fog")       settings.isShowFog = isOn;
-			if (values[0] == "satellite") settings.mapStyle = isOn ? World::MapStyle::Satellite : World::MapStyle::Base;
-			if (values[0] == "globe")     settings.isGlobe = isOn;
-			if (values[0] == "hour")      settings.hour = std::stod(values[1]);
-			if (values[0] == "samples")   settings.samples = std::stoi(values[1]);
+			if (values[0] == "shadow")    settings.isShowShadow   = isOn;
+			if (values[0] == "ambient")   settings.isShowAmbient  = isOn;
+			if (values[0] == "fog")       settings.isShowFog      = isOn;
+			if (values[0] == "satellite") settings.mapStyle       = isOn ? World::MapStyle::Satellite : World::MapStyle::Base;
+			if (values[0] == "globe")     settings.isGlobe        = isOn;
+			if (values[0] == "hour")      settings.hour           = std::stod(values[1]);
+			if (values[0] == "samples")   settings.samples        = std::stoi(values[1]);
 			if (values[0] == "content")   StartContent(std::stoi(values[1])); // 콘텐츠 번호, -1이면 끝내기
-			if (values[0] == "rebuild")   { StartRebuild(); if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); } }
+			if (values[0] == "rebuild") {
+				StartRebuild();
+				if (m_converter) { WaitForSingleObject(m_converter, INFINITE); CheckRebuild(); }
+			}
 			if (values[0] == "button")    m_content.OnButton(std::stoi(values[1]));
-			if (values[0] == "key" && values.size() >= 3) m_content.OnKey(values[1].size() > 1 ? std::stoi(values[1]) : values[1][0], values[2] == "1"); // 키 하나(글자 또는 가상 키 번호)를 누르거나 뗌
-			if (values[0] == "walk" && values.size() >= 3) World::Log(m_content.TestWalk(std::stod(values[1]), std::stod(values[2]), values.size() > 3 ? std::stod(values[3]) : 60.0));
-			if (values[0] == "click" && values.size() >= 3) m_content.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
-			if (values[0] == "run")       for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0); // 콘텐츠 시간을 몇 초 진행
+			if (values[0] == "key" && values.size() >= 3) // 키 하나(글자 또는 가상 키 번호)를 누르거나 뗌
+				m_content.OnKey(values[1].size() > 1 ? std::stoi(values[1]) : values[1][0], values[2] == "1");
+			if (values[0] == "walk" && values.size() >= 3)
+				World::Log(m_content.TestWalk(std::stod(values[1]), std::stod(values[2]), values.size() > 3 ? std::stod(values[3]) : 60.0));
+			if (values[0] == "click" && values.size() >= 3) // 화면 위치 -1~1
+				m_content.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
+			if (values[0] == "run") { // 콘텐츠 시간을 몇 초 진행
+				for (int32_t i = 0; i < std::stod(values[1]) * 60.0; i++) m_content.Update(1.0 / 60.0);
+			}
 			if (values[0] == "pick" && values.size() >= 3) { // 화면 위치 -1~1
 				World::PickResult pick = m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2]));
 				ShowPickedInfo(pick);
 			}
+
+			// 건물 색칠과 재는 도구
 			World::BuildingStyles& styles = m_world.GetScene().GetStyles();
-			if (values[0] == "field")     OnWorldControl(CWorldPage::Field, std::stoi(values[1])); // 색칠 기준 번호, 0이면 끄기
+			if (values[0] == "field")     OnWorldControl(CWorldPage::Field, std::stoi(values[1]));  // 색칠 기준 번호, 0이면 끄기
 			if (values[0] == "date")      OnWorldControl(CWorldPage::Date, std::stoi(values[1]));   // 1월 1일부터 센 날
 			if (values[0] == "measure")   OnWorldControl(isOn ? CWorldPage::Measure : CWorldPage::Sunlight, values[1] != "0"); // 1 거리, 2 일조, 0 끝내기
-			if (values[0] == "point" && values.size() >= 3) m_measure.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
+			if (values[0] == "point" && values.size() >= 3) // 화면 위치 -1~1
+				m_measure.OnClick(m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2])));
 			if (values[0] == "window")    SaveWindow(values[1]); // 패널까지 들어간 창 전체를 저장
-			if (values[0] == "class" && values.size() >= 3) OnWorldControl(CWorldPage::Legend, std::stoi(values[1]) * 2 + (values[2] == "1" ? 1 : 0)); // 범례의 등급 보이기·숨기기
+			if (values[0] == "class" && values.size() >= 3) // 범례의 등급 보이기·숨기기
+				OnWorldControl(CWorldPage::Legend, std::stoi(values[1]) * 2 + (values[2] == "1" ? 1 : 0));
 			if ((values[0] == "hide" || values[0] == "paint") && values.size() >= 3) { // 화면 위치의 건물을 숨기거나 빨갛게 칠함
 				World::PickResult pick = m_world.GetScene().Pick(std::stod(values[1]), std::stod(values[2]));
-				if (pick.isBuilding && values[0] == "hide") styles.Hide(World::BuildingStyles::GetBuildingId(pick.building));
+				if (pick.isBuilding && values[0] == "hide")  styles.Hide(World::BuildingStyles::GetBuildingId(pick.building));
 				if (pick.isBuilding && values[0] == "paint") styles.SetColor(World::BuildingStyles::GetBuildingId(pick.building), { 230, 40, 40 });
 			}
-			if ((values[0] == "drag" || values[0] == "orbit" || values[0] == "wheel") && values.size() >= 5) World::Log(m_world.TestControl(values[0], std::stod(values[1]), std::stod(values[2]), std::stod(values[3]), std::stod(values[4])));
+			if ((values[0] == "drag" || values[0] == "orbit" || values[0] == "wheel") && values.size() >= 5)
+				World::Log(m_world.TestControl(values[0], std::stod(values[1]), std::stod(values[2]), std::stod(values[3]), std::stod(values[4])));
 			m_world.GetScene().ApplySettings();
 			return;
 		}
+
+		// SHP 편집 화면
 		if (values[0] == "map")      m_uiState.isShowMap      = isOn;
 		if (values[0] == "building") m_uiState.isShowBuilding = isOn;
 		m_layerManager.ReDraw();
 	};
-	hooks.finish  = [] { AfxGetMainWnd()->PostMessage(WM_CLOSE); };
+	hooks.finish = [] { AfxGetMainWnd()->PostMessage(WM_CLOSE); };
 	if (!m_inspect.Start(GetCommandLineW(), hooks)) return;
 	m_layerManager.m_beforeSwap = [this] { m_inspect.CaptureIfNeeded(); };
 	eglSwapInterval(m_layerManager.m_display, 0); // 모니터 주기를 기다리지 않아야 실제 그리는 시간이 나옴
@@ -1022,7 +1167,8 @@ void CSHPViewerStudyView::OnFileSaveLayer()
 	if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
 
 	int32_t failCount = 0;
-	for (int32_t id : targets) if (!m_layerManager.SaveLayer(id)) failCount++;
+	for (int32_t id : targets)
+		if (!m_layerManager.SaveLayer(id)) failCount++;
 
 	if (failCount == 0) { AfxMessageBox(_T("저장이 완료되었습니다.")); return; }
 	msg.Format(_T("%d개 레이어를 저장하지 못했습니다."), (int)failCount);

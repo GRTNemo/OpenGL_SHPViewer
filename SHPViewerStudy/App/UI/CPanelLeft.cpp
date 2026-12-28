@@ -58,7 +58,7 @@ void CLeftPanel::ShowPage(int32_t idx)
 void CLeftPanel::OnTcnSelChange(NMHDR*, LRESULT* pResult)
 {
     ShowPage(m_tab.GetCurSel());
-    if (m_callback.onWorldMode) m_callback.onWorldMode(m_tab.GetCurSel() >= 3);
+    if (m_callback.onWorldMode) m_callback.onWorldMode(m_tab.GetCurSel() >= 3); // 3번부터 3D 지도 위에서 쓰는 탭
     *pResult = 0;
 }
 
@@ -71,7 +71,7 @@ void CLeftPanel::Resize()
     int32_t pageHeight = m_uiSize.clientHeight - pageTop;
 
     m_tab.MoveWindow(0, 0, m_uiSize.panelWidth, tabHeight + pageHeight);
-    m_tab.SetItemSize(CSize(m_uiSize.panelWidth / 5 - 2, tabHeight));
+    m_tab.SetItemSize(CSize(m_uiSize.panelWidth / 5 - 2, tabHeight)); // 탭 5개를 한 줄에
 
     // 폰트
     if (m_uiSize.isFontChanged) {

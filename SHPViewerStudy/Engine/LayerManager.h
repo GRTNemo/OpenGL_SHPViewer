@@ -35,8 +35,8 @@ public:
 
 	// Hover(연속 피킹) 전용 변수
 	bool m_isHovering = false;
-	int32_t m_hoverLayerId  = -1;
-	int32_t m_hoverObjectId = -1;
+	int32_t m_hoverLayerId  = -1; // 지금 강조한 객체의 레이어 ID
+	int32_t m_hoverObjectId = -1; // 지금 강조한 객체의 ID
 	std::vector<Vertex>   m_hoverVertices;
 	std::vector<uint32_t> m_hoverPolygonIndices;
 	std::vector<uint32_t> m_hoverLineIndices;

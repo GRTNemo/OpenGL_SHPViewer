@@ -9,10 +9,15 @@ float sunVisibility(vec3 position, vec3 normal)
 	int cascade = distance < u_cascadeFar.x ? 0 : distance < u_cascadeFar.y ? 1 : 2;
 	float slope = 1.0 - clamp(dot(normal, u_sunDirection.xyz), 0.0, 1.0);
 	vec3 offset = position + normal * u_cascadeTexel[cascade] * (0.7 + 1.8 * slope);
-	vec3 p = (u_cascade[cascade] * vec4(offset, 1.0)).xyz;
-	if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
-	float sum = 0.0, texel = u_cascadeFar.w;
-	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += texture(u_shadowMap, vec4(p.xy + vec2(x, y) * texel, float(cascade), p.z));
+	vec3 shadowPosition = (u_cascade[cascade] * vec4(offset, 1.0)).xyz;
+	if (shadowPosition.z <= 0.0 || shadowPosition.z >= 1.0) return 1.0;
+
+	// 둘레 9칸을 평균 내어 그림자 가장자리를 부드럽게
+	float sum = 0.0;
+	float texel = u_cascadeFar.w;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) sum += texture(u_shadowMap, vec4(shadowPosition.xy + vec2(x, y) * texel, float(cascade), shadowPosition.z));
+	}
 	float fade = smoothstep(u_cascadeFar.z * 0.85, u_cascadeFar.z, distance);
 	return mix(sum / 9.0, 1.0, fade);
 }
@@ -21,23 +26,25 @@ float sunVisibility(vec3 position, vec3 normal)
 float airAmount(vec3 direction)
 {
 	if (u_earthCenter.w <= 0.0) return 1.0;
-	float along = dot(u_earthCenter.xyz, direction);                              // 지구 중심과 가장 가까워지는 지점까지의 거리
+	float along = dot(u_earthCenter.xyz, direction); // 지구 중심과 가장 가까워지는 지점까지의 거리
 	float altitude = u_zenithColor.w;
-	float lowest = altitude;
+	float lowest = altitude; // 시선이 지나는 가장 낮은 높이 (m)
 	if (along > 0.0) lowest = max(length(u_earthCenter.xyz - direction * along) - u_earthCenter.w * 0.9983, 0.0);
 	float path = along > 0.0 ? 60.0 : 1.0 / (max(dot(direction, u_up.xyz), 0.0) + 0.025); // 옆으로 볼수록 공기를 길게 지남
 	return 1.0 - exp(-4.0 * path * exp(-lowest / 8000.0));
 }
 
+// 그 방향의 하늘색. 지평선에서 머리 위로 갈수록 바뀌고 해 둘레는 밝음
 vec3 skyColor(vec3 direction)
 {
 	float elevation = dot(direction, u_up.xyz);
-	float t = pow(clamp(elevation, 0.0, 1.0), 0.45);
-	vec3 color = mix(u_fogColor.rgb, u_zenithColor.rgb, t);
+	float zenithRatio = pow(clamp(elevation, 0.0, 1.0), 0.45);
+	vec3 color = mix(u_fogColor.rgb, u_zenithColor.rgb, zenithRatio);
 	float toSun = max(dot(direction, u_sunDirection.xyz), 0.0);
 	return color + u_sunColor.rgb * (0.10 * pow(toSun, 8.0) + 0.25 * pow(toSun, 64.0)) * (1.0 - u_sunColor.w);
 }
 
+// 멀수록 하늘색에 섞이게 함
 vec3 applyFog(vec3 color, vec3 position, vec3 up)
 {
 	float distance = length(position);
@@ -46,6 +53,7 @@ vec3 applyFog(vec3 color, vec3 position, vec3 up)
 	return mix(color, mix(skyColor(normalize(position)), vec3(0.35, 0.60, 0.95), u_sunColor.w) * day, amount);
 }
 
+// 햇빛과 하늘빛을 받은 면의 색
 vec3 shade(vec3 albedo, vec3 normal, vec3 up, float visibility)
 {
 	float sun = max(dot(normal, u_sunDirection.xyz), 0.0) * visibility;

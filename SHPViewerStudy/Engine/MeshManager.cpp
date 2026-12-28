@@ -494,7 +494,9 @@ void MeshManager::AppendPolygon(int32_t dataId, const std::vector<glm::dvec2>& r
 void MeshManager::UpdatePolygon(int32_t dataId)
 {
 	const int32_t oldCount = static_cast<int32_t>(m_polygonDrawInfos.size());
-	if (m_layer.m_shapeType != 5 || dataId < 0 || dataId > oldCount || m_unusedVertices > m_polygonVertices.size() / 4) { // 버려진 정점이 많이 쌓이면 전체를 정리
+
+	// 버려진 정점이 많이 쌓이면 전체를 정리
+	if (m_layer.m_shapeType != 5 || dataId < 0 || dataId > oldCount || m_unusedVertices > m_polygonVertices.size() / 4) {
 		const bool isLevelColor = m_isLevelColor;
 		BuildMesh();
 		if (isLevelColor) ApplyLevelColors(true);
@@ -502,17 +504,21 @@ void MeshManager::UpdatePolygon(int32_t dataId)
 	}
 
 	if (dataId == oldCount) { m_polygonDrawInfos.push_back({}); m_lineDrawInfos.push_back({}); } // 새로 만든 객체
-	const DrawInfo oldPolygon = m_polygonDrawInfos[dataId], oldLine = m_lineDrawInfos[dataId];
+	const DrawInfo oldPolygon = m_polygonDrawInfos[dataId]; // 쓰던 자리
+	const DrawInfo oldLine    = m_lineDrawInfos[dataId];
 
+	// 새로 삼각분할해 배열 끝에 붙임
 	std::vector<glm::dvec2> roofVertices;
 	std::vector<uint32_t>   roofIndices = m_triangulate.TriangulatePolygonCDT(m_layer.polygonObjects[dataId], roofVertices);
 	AppendPolygon(dataId, roofVertices, roofIndices);
 
 	DrawInfo& polygon = m_polygonDrawInfos[dataId];
 	DrawInfo& line    = m_lineDrawInfos[dataId];
-	const bool isFit = polygon.vertexCount <= oldPolygon.vertexCount && polygon.indexCount <= oldPolygon.indexCount && line.indexCount <= oldLine.indexCount;
+
+	const bool isFit = polygon.vertexCount <= oldPolygon.vertexCount &&
+		polygon.indexCount <= oldPolygon.indexCount && line.indexCount <= oldLine.indexCount;
 	if (isFit) { // 쓰던 자리에 들어가면 그 자리에 덮어씀
-		const uint32_t shift = polygon.vertexOffset - oldPolygon.vertexOffset;
+		const uint32_t shift = polygon.vertexOffset - oldPolygon.vertexOffset; // 정점 번호에서 뺄 값
 		std::copy_n(m_polygonVertices.begin() + polygon.vertexOffset, polygon.vertexCount, m_polygonVertices.begin() + oldPolygon.vertexOffset);
 		for (uint32_t i = 0; i < polygon.indexCount; i++) m_polygonIndices[oldPolygon.indexOffset + i] = m_polygonIndices[polygon.indexOffset + i] - shift;
 		for (uint32_t i = 0; i < line.indexCount; i++)    m_lineIndices[oldLine.indexOffset + i]       = m_lineIndices[line.indexOffset + i] - shift;
@@ -526,9 +532,12 @@ void MeshManager::UpdatePolygon(int32_t dataId)
 	else m_unusedVertices += oldPolygon.vertexCount;
 	ColorPolygon(dataId, m_isLevelColor);
 
+	// 바뀐 정점을 GPU에 올림
 	glBindBuffer(GL_ARRAY_BUFFER, m_polygonVBO);
-	if (isFit) glBufferSubData(GL_ARRAY_BUFFER, sizeof(Vertex) * polygon.vertexOffset, sizeof(Vertex) * polygon.vertexCount, m_polygonVertices.data() + polygon.vertexOffset);
-	else       glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * m_polygonVertices.size(), m_polygonVertices.data(), GL_DYNAMIC_DRAW);
+	if (isFit)
+		glBufferSubData(GL_ARRAY_BUFFER, sizeof(Vertex) * polygon.vertexOffset, sizeof(Vertex) * polygon.vertexCount,
+			m_polygonVertices.data() + polygon.vertexOffset);
+	else glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * m_polygonVertices.size(), m_polygonVertices.data(), GL_DYNAMIC_DRAW);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	if (m_isLevelColor) ApplyLevelColors(true); // 쿼드트리가 바뀌면서 다른 객체의 레벨도 달라질 수 있음
 }
@@ -604,12 +613,14 @@ void MeshManager::BuildFakeMeshes(int32_t editedId)
 {
 	if (m_layer.m_shapeType != 5) return;
 
-	const bool isAll = editedId < 0 || m_fakeBaseSize == 0 || m_quadTree.m_nodes[0].m_lodSignature == 0 || m_fakeIndices.size() > m_fakeBaseSize * 2; // 쿼드트리를 새로 만들었거나 버려진 인덱스가 많으면 전체를 다시 만듦
+	// 쿼드트리를 새로 만들었거나 버려진 인덱스가 많으면 전체를 다시 만듦
+	const bool isAll = editedId < 0 || m_fakeBaseSize == 0 || m_quadTree.m_nodes[0].m_lodSignature == 0 || m_fakeIndices.size() > m_fakeBaseSize * 2;
 	if (isAll) {
 		m_fakeIndices.clear();
 		for (QuadTreeNode& node : m_quadTree.m_nodes) node.m_lodSignature = 0;
 	}
-	BuildConvexHullNode(m_quadTree.m_nodes[0], editedId); // 루트 노드부터 재귀적으로 가상 객체 생성 (자식 노드가 없으면 객체 외곽선으로, 있으면 자식 노드의 외곽선으로)
+	// 루트 노드부터 재귀적으로 가상 객체 생성 (자식 노드가 없으면 객체 외곽선으로, 있으면 자식 노드의 외곽선으로)
+	BuildConvexHullNode(m_quadTree.m_nodes[0], editedId);
 	if (isAll) {
 		m_fakeIndices.shrink_to_fit();
 		m_fakeBaseSize = m_fakeIndices.size();
@@ -634,7 +645,7 @@ bool MeshManager::BuildConvexHullNode(QuadTreeNode& node, int32_t editedId)
 
 	if (isLeaf) { // 객체가 3개 이하이면 생략
 		uint64_t signature = 14695981039346656037ull; // 객체 번호 목록의 해시(FNV-1a)
-		bool hasEdited = false;
+		bool hasEdited = false; // 편집한 객체가 이 노드에 있는지
 		for (int32_t objectId : node.m_objectIds) {
 			signature = (signature ^ static_cast<uint32_t>(objectId)) * 1099511628211ull;
 			hasEdited |= objectId == editedId;
@@ -748,6 +759,7 @@ bool MeshManager::BuildConvexHullNode(QuadTreeNode& node, int32_t editedId)
 	return true;
 }
 
+// 객체 하나의 정점 색상을 레벨 색상이나 레이어 기본 색상으로 칠함
 void MeshManager::ColorPolygon(int32_t dataId, bool useLevelColor)
 {
 	const DrawInfo& info = m_polygonDrawInfos[dataId];

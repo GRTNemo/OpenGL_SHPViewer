@@ -226,6 +226,7 @@ void EditObject::SaveEditObject(std::vector<std::unique_ptr<Layer>>& layers)
     *m_pickingNodeId = -1;
 }
 
+// 편집을 시작한 뒤 이동·회전·스케일한 적이 있는지
 bool EditObject::HasUnsavedEdit() const
 {
     return m_isEdittingObject && m_editTransform.GetMatrix() != glm::dmat4(1.0);
@@ -371,9 +372,11 @@ void EditObject::SaveCreateObject(std::vector<std::unique_ptr<Layer>>& layers)
         std::memcpy(row, label.data(), std::min<size_t>(label.size(), strCol.width));
     }
     dbfTable.rowCount++;
+
+    // 높이와 층수 기록. 층수가 0이면 다시 열 때 높이를 믿지 않음
     const double newHeight = targetLayer->polygonObjects[newObjectId].mbrBox.height;
     if (dbfTable.heightPos != -1) dbfTable.doubleColumns[dbfTable.heightPos][newObjectId] = newHeight;
-    if (dbfTable.floorPos  != -1) dbfTable.doubleColumns[dbfTable.floorPos][newObjectId]  = std::max(1.0, std::round(newHeight / 3.0)); // 층수가 0이면 다시 열 때 높이를 믿지 않음
+    if (dbfTable.floorPos  != -1) dbfTable.doubleColumns[dbfTable.floorPos][newObjectId]  = std::max(1.0, std::round(newHeight / 3.0));
     targetLayer->polygonObjects[newObjectId].isHeightEdited = true;
 
     // 쿼드트리 갱신
